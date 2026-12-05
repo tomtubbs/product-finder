@@ -254,7 +254,7 @@ a.btn{text-decoration:none;display:inline-block}
       <div class="panel">
         <h2>Product list</h2>
         <div class="status" id="linesStatus" data-s="wait">No product list loaded yet</div>
-        <p>The list is read from the Sheet's TUC tab, using the columns headed TUC, Line Num and Longname. Until it is loaded, scans are logged by TUC and pick up their line number afterwards.</p>
+        <p>The list is read from the Sheet's TUC tab, using the columns headed TUC, CUC, Line Num and Longname. A scan is checked against TUC first. If it is not there it is checked against CUC, the barcode on a single unit, and the case's TUC and line are logged. Until the list is loaded, scans are logged by the number scanned.</p>
         <div class="btnrow"><button class="btn" id="linesBtn" data-act="lines-update">Update product list from the Sheet</button></div>
       </div>
       <div class="panel" id="homePanel">
@@ -331,7 +331,7 @@ const S = {
   cfg: null, snap: { stock: [], types: {}, at: 0 }, sheetInfo: null, syncErr: null, syncing: false,
   pending: [], cur: null,
   stock: new Map(), byTuc: new Map(), types: new Map(),
-  lines: new Map(), byLine: new Map(), linesMeta: null, linesBusy: false,
+  lines: new Map(), byLine: new Map(), byCuc: new Map(), linesMeta: null, linesBusy: false,
   undo: [], last: null, tab: 'scan', q: '', ask: null, pad: { text: '', level: '' },
 };
 { const c = ls.get('rs.cfg', null); if (c && typeof c.url === 'string') S.cfg = { url: c.url }; }
@@ -405,28 +405,39 @@ function setLoc(base, level, quiet) {
   render();
 }
 function describe(tuc) { const p = product(tuc); return { title: p ? p.line : 'TUC ' + tuc, desc: p ? p.desc : '' }; }
-function logTuc(tuc) {
+// A scanned number is checked against the TUCs first. Only if it is not one of those is it
+// looked up as a CUC (the barcode on a single unit), which gives the case or cases it comes in.
+function casesFor(code) { return S.lines.has(code) ? null : S.byCuc.get(code) || null; }
+const viaNote = via => via ? 'unit barcode ' + via : '';
+function logScan(code) {
+  const cases = casesFor(code);
+  if (!cases) return logTuc(code, '');
+  if (!S.cur) return logTuc(cases[0], code);
+  if (cases.length === 1) return logTuc(cases[0], code);
+  openPick(code, cases); signal('alert');
+}
+function logTuc(tuc, via) {
   if (!S.cur) { S.last = { k: 'bad', status: 'Not logged', title: 'Scan a location first', sub: 'Scan a location label, or tap Choose on the yellow plate.' }; signal('bad'); return render(); }
   const here = locKey(S.cur.base, S.cur.level), locs = S.byTuc.get(tuc) || [], d = describe(tuc);
-  if (locs.includes(here)) { S.last = { k: 'same', status: 'Already logged here', title: d.title, sub: d.desc, tuc }; signal('same'); return render(); }
-  if (locs.length) { openAsk(tuc, here, locs.slice().sort(cmpLoc)); return signal('alert'); }
-  doAdd(here, tuc, '');
+  if (locs.includes(here)) { S.last = { k: 'same', status: 'Already logged here', title: d.title, sub: d.desc, tuc, via }; signal('same'); return render(); }
+  if (locs.length) { openAsk(tuc, here, locs.slice().sort(cmpLoc), via); return signal('alert'); }
+  doAdd(here, tuc, '', via);
 }
-function doAdd(loc, tuc, note) {
+function doAdd(loc, tuc, note, via) {
   const d = describe(tuc), known = !!product(tuc), listLoaded = S.lines.size > 0;
   S.undo.push({ k: 'add', loc, tuc });
   S.last = known || !listLoaded
-    ? { k: 'ok', status: 'Logged to ' + locLabel(loc), title: d.title, sub: d.desc || (listLoaded ? '' : 'Line number will appear once the product list is loaded.'), tuc }
-    : { k: 'unk', status: 'Logged to ' + locLabel(loc) + ', but not in the product list', title: d.title, sub: 'Check the barcode is the TUC, or update the product list.', tuc };
+    ? { k: 'ok', status: 'Logged to ' + locLabel(loc), title: d.title, sub: d.desc || (listLoaded ? '' : 'Line number will appear once the product list is loaded.'), tuc, via }
+    : { k: 'unk', status: 'Logged to ' + locLabel(loc) + ', but not in the product list', title: d.title, sub: 'It is not a TUC or a CUC in the product list. Check the barcode, or update the product list.', tuc };
   signal(known || !listLoaded ? 'ok' : 'unk');
-  pushOps([{ t: 'item', loc, tuc, v: nowSec() }, evOp(note ? 'ADD' : 'ADD', loc, tuc, note)]);
+  pushOps([{ t: 'item', loc, tuc, v: nowSec() }, evOp('ADD', loc, tuc, [note, viaNote(via)].filter(Boolean).join('; '))]);
 }
-function doMove(from, to, tuc) {
+function doMove(from, to, tuc, via) {
   const old = (S.stock.get(from) || new Map()).get(tuc) || nowSec(), d = describe(tuc);
   S.undo.push({ k: 'move', from, to, tuc, v: old });
-  S.last = { k: 'ok', status: 'Moved from ' + locLabel(from) + ' to ' + locLabel(to), title: d.title, sub: d.desc, tuc };
+  S.last = { k: 'ok', status: 'Moved from ' + locLabel(from) + ' to ' + locLabel(to), title: d.title, sub: d.desc, tuc, via };
   signal('ok');
-  pushOps([{ t: 'item', loc: from, tuc, v: -nowSec() }, { t: 'item', loc: to, tuc, v: nowSec() }, evOp('MOVE', to, tuc, 'from ' + from)]);
+  pushOps([{ t: 'item', loc: from, tuc, v: -nowSec() }, { t: 'item', loc: to, tuc, v: nowSec() }, evOp('MOVE', to, tuc, ['from ' + from, viaNote(via)].filter(Boolean).join('; '))]);
 }
 function doRemove(loc, tuc) {
   const old = (S.stock.get(loc) || new Map()).get(tuc); if (!(old > 0)) return;
@@ -448,8 +459,8 @@ function setType(base, type) {
 }
 
 /* ---------- repeat-scan question ---------- */
-function openAsk(tuc, here, others) {
-  S.ask = { tuc, here, others };
+function openAsk(tuc, here, others, via) {
+  S.ask = { tuc, here, others, via: via || '' };
   const d = describe(tuc);
   let h = '<div class="ask-alert">Already in reserve at ' + esc(others.map(locLabel).join(', ')) + '</div>' +
     '<h2 id="askTitle">' + esc(d.title) + '</h2>' + (d.desc ? '<p>' + esc(d.desc) + '</p>' : '') +
@@ -460,6 +471,15 @@ function openAsk(tuc, here, others) {
   $('askSheet').innerHTML = h; $('askModal').hidden = false;
 }
 function closeAsk() { S.ask = null; $('askModal').hidden = true; focusScan(); }
+// One unit barcode can belong to more than one case (say a case of 6 and a case of 12).
+function openPick(cuc, tucs) {
+  S.ask = { pick: true, cuc, tucs };
+  let h = '<div class="ask-alert">This unit barcode comes in ' + tucs.length + ' different cases</div>' +
+    '<h2 id="askTitle">Which case is here?</h2><p class="sub">Unit barcode ' + esc(cuc) + ', scanning into ' + esc(locLabel(locKey(S.cur.base, S.cur.level))) + '.</p>';
+  for (const t of tucs) { const p = product(t) || { line: '', desc: '', ct: '' }; h += '<button class="bigbtn" data-act="pick-tuc" data-tuc="' + esc(t) + '">' + esc(p.line) + (p.ct ? ' · ' + esc(p.ct) : '') + '<small>' + esc(p.desc) + (p.desc ? ' · ' : '') + 'TUC ' + esc(t) + '</small></button>'; }
+  h += '<button class="bigbtn" data-act="ask-cancel">Cancel<small>Logs nothing for this scan.</small></button>';
+  $('askSheet').innerHTML = h; $('askModal').hidden = false;
+}
 
 /* ---------- location pad ---------- */
 function openPad() {
@@ -492,8 +512,8 @@ function onScan(raw) {
   if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? locKey(p.base, p.level) : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; signal('tick'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
   if (p.kind === 'loc') { rememberLoc(p.base); return setLoc(p.base, p.level); }
-  if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product TUC or a location label.' }; signal('bad'); return render(); }
-  logTuc(p.tuc);
+  if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product barcode or a location label.' }; signal('bad'); return render(); }
+  logScan(p.tuc);
 }
 let idleT = null, keyBuf = '', keyT = null;
 const scanEl = $('scan');
@@ -574,13 +594,13 @@ function renderScan() {
     $('hereList').innerHTML = '<li class="empty">Pick a location to see what is logged there.</li>';
   }
   const L = S.last, el = $('last');
-  if (L) { el.dataset.k = L.k; el.innerHTML = '<div class="last-status">' + esc(L.status) + '</div><div class="last-title">' + esc(L.title) + '</div>' + (L.sub ? '<div class="last-sub">' + esc(L.sub) + '</div>' : '') + (L.tuc ? '<div class="last-tuc">TUC ' + esc(L.tuc) + '</div>' : ''); }
+  if (L) { el.dataset.k = L.k; el.innerHTML = '<div class="last-status">' + esc(L.status) + '</div><div class="last-title">' + esc(L.title) + '</div>' + (L.sub ? '<div class="last-sub">' + esc(L.sub) + '</div>' : '') + (L.tuc ? '<div class="last-tuc">TUC ' + esc(L.tuc) + (L.via ? ' · found from unit barcode ' + esc(L.via) : '') + '</div>' : ''); }
   const u = S.undo[S.undo.length - 1];
   $('undoBtn').disabled = !u; $('undoBtn').textContent = u ? 'Undo ' + (u.k === 'add' ? 'last scan' : u.k === 'move' ? 'last move' : 'last remove') : 'Undo last';
 }
 function productCard(tuc) {
   const p = product(tuc), locs = (S.byTuc.get(tuc) || []).slice().sort(cmpLoc);
-  let h = '<div class="card"><div class="card-head"><div class="card-line">' + esc(p ? p.line : 'No line') + '</div><div class="card-desc">' + esc(p ? p.desc : 'Not in the product list') + '</div></div><div class="item-meta">TUC ' + esc(tuc) + '</div>';
+  let h = '<div class="card"><div class="card-head"><div class="card-line">' + esc(p ? p.line : 'No line') + '</div><div class="card-desc">' + esc(p ? p.desc : 'Not in the product list') + '</div></div><div class="item-meta">TUC ' + esc(tuc) + (p && p.cuc ? ' · CUC ' + esc(p.cuc) : '') + (p && p.ct ? ' · ' + esc(p.ct) : '') + '</div>';
   h += locs.length ? '<div class="locgrid">' + locs.map(l => { const s = splitLoc(l); return '<button class="locchip" data-act="openloc" data-base="' + esc(s.base) + '"><b>' + esc(s.base) + '</b><span>' + esc(LEVELS[s.level]) + '</span></button>'; }).join('') + '</div>' : '<div class="sub">Not in reserve.</div>';
   return h + '</div>';
 }
@@ -615,6 +635,7 @@ function findProducts(q) {
   if (/^\d+$/.test(compact)) {
     const n = normTuc(compact);
     if (S.lines.has(n) || S.byTuc.has(n)) add(n);
+    for (const t of S.byCuc.get(n) || []) add(t);
     for (const key of [compact, n]) for (const t of S.byLine.get(key) || []) add(t);
     if (compact.length >= 3) {
       for (const [line, tucs] of S.byLine) { if (out.length >= 40) break; if (line.startsWith(compact) || normTuc(line).startsWith(n)) tucs.forEach(add); }
@@ -669,7 +690,7 @@ function renderSetup() {
   $('connectHint').textContent = S.cfg ? 'To use a different Sheet, paste its web app link here.' : 'To connect, paste the web app link here.';
   const lm = S.linesMeta, lst = $('linesStatus');
   if (S.linesBusy) { lst.dataset.s = 'busy'; lst.textContent = 'Fetching the product list from the Sheet…'; }
-  else if (S.lines.size) { lst.dataset.s = 'ok'; lst.textContent = S.lines.size.toLocaleString() + ' TUCs loaded' + (lm && lm.at ? ', updated ' + fmtShort(lm.at) : '') + (lm && lm.skipped ? '. ' + lm.skipped + ' rows were skipped because the TUC or line number was missing' : '') + '.'; }
+  else if (S.lines.size) { lst.dataset.s = 'ok'; lst.textContent = S.lines.size.toLocaleString() + ' TUCs loaded' + (S.byCuc.size ? ' and ' + S.byCuc.size.toLocaleString() + ' unit barcodes (CUC)' : '') + (lm && lm.at ? ', updated ' + fmtShort(lm.at) : '') + (lm && lm.fmt === 2 && !S.byCuc.size ? '. No unit barcodes were found, so only case barcodes can be scanned. Check the TUC tab has a column headed CUC and the Sheet script is the latest version' : '') + (lm && lm.skipped ? '. ' + lm.skipped + ' rows were skipped because the TUC or line number was missing' : '') + '.'; }
   else { lst.dataset.s = 'wait'; lst.textContent = lm && lm.problem ? lm.problem : lm && lm.at ? 'The TUC tab has no usable rows yet.' : 'No product list loaded yet.'; }
   $('linesBtn').disabled = !linked() || S.linesBusy;
   $('homeText').textContent = IN_GOOGLE ? 'In Safari tap the Share button and choose Add to Home Screen. The icon opens this page. If Google asks, sign in with your work account.' : 'Connect to the Sheet first. Then in Safari tap the Share button and choose Add to Home Screen. The icon opens the scanner full screen, already connected.';
@@ -704,8 +725,10 @@ document.addEventListener('click', e => {
   else if (a === 'type') { const base = b.dataset.base || (S.cur && S.cur.base); if (base) setType(base, b.dataset.type); if (S.tab === 'scan') focusScan(); }
   else if (a === 'undo') { undo(); focusScan(); }
   else if (a === 'remove') doRemove(b.dataset.loc, b.dataset.tuc);
-  else if (a === 'ask-move') { const k = S.ask; closeAsk(); if (k) doMove(b.dataset.from, k.here, k.tuc); }
-  else if (a === 'ask-also') { const k = S.ask; closeAsk(); if (k) doAdd(k.here, k.tuc, 'also in ' + k.others.join(', ')); }
+  else if (a === 'ask-move') { const k = S.ask; closeAsk(); if (k && !k.pick) doMove(b.dataset.from, k.here, k.tuc, k.via); }
+  else if (a === 'ask-also') { const k = S.ask; closeAsk(); if (k && !k.pick) doAdd(k.here, k.tuc, 'also in ' + k.others.join(', '), k.via); }
+  else if (a === 'pick-tuc') { const k = S.ask; closeAsk(); if (k && k.pick && k.tucs.includes(b.dataset.tuc)) logTuc(b.dataset.tuc, k.cuc); }
+  else if (a === 'ask-cancel' && S.ask && S.ask.pick) { const k = S.ask; closeAsk(); S.last = { k: 'same', status: 'Not logged', title: 'Unit barcode ' + k.cuc, sub: 'No case was chosen.' }; render(); }
   else if (a === 'ask-cancel') { const k = S.ask; closeAsk(); if (k) { const d = describe(k.tuc); S.last = { k: 'same', status: 'Not logged', title: d.title, sub: 'Left where it was: ' + k.others.map(locLabel).join(', ') + '.' }; render(); } }
   else if (a === 'padkey') { if (S.pad.text.length < 10) S.pad.text += b.dataset.key; renderPad(); }
   else if (a === 'padback') { S.pad.text = S.pad.text.slice(0, -1); renderPad(); }
@@ -737,15 +760,20 @@ const idb = {
   async get(k) { try { const d = await this.open(); return await new Promise((res, rej) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); } catch { return undefined; } },
   async set(k, v) { try { const d = await this.open(); await new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); return true; } catch { return false; } },
 };
+// rows: [tuc, line, description, cuc, index into the case types]. A TUC that is listed again
+// with another CUC arrives in meta.extra as [cuc, tuc].
 function setLines(rows, meta) {
-  const m = new Map(), by = new Map();
+  const m = new Map(), by = new Map(), cu = new Map(), cts = meta && Array.isArray(meta.ctypes) ? meta.ctypes : [];
+  const unit = (c, t) => { if (!/^\d{6,}$/.test(c) || c === t) return; let a = cu.get(c); if (!a) { a = []; cu.set(c, a); } if (!a.includes(t)) a.push(t); };
   for (const r of rows || []) {
     if (!Array.isArray(r)) continue;
-    const t = String(r[0] ?? ''), line = String(r[1] ?? ''), desc = String(r[2] ?? '');
+    const t = String(r[0] ?? ''), line = String(r[1] ?? ''), desc = String(r[2] ?? ''), cuc = String(r[3] ?? ''), ct = String(cts[r[4]] ?? '');
     if (!/^\d+$/.test(t)) continue;
-    m.set(t, { line, desc }); let a = by.get(line); if (!a) { a = []; by.set(line, a); } a.push(t);
+    m.set(t, { line, desc, cuc: /^\d{6,}$/.test(cuc) ? cuc : '', ct }); let a = by.get(line); if (!a) { a = []; by.set(line, a); } a.push(t);
+    unit(cuc, t);
   }
-  S.lines = m; S.byLine = by; S.linesMeta = meta || null;
+  for (const x of (meta && Array.isArray(meta.extra) ? meta.extra : [])) if (Array.isArray(x) && m.has(String(x[1]))) unit(String(x[0]), String(x[1]));
+  S.lines = m; S.byLine = by; S.byCuc = cu; S.linesMeta = meta || null;
 }
 function setCfg(url) {
   const changed = !S.cfg || S.cfg.url !== url;
@@ -805,7 +833,8 @@ async function sync(opts) {
     ls.set('rs.snap', S.snap);
     if (data.sheet && typeof data.sheet === 'object') { S.sheetInfo = { name: String(data.sheet.name || ''), url: String(data.sheet.url || '') }; ls.set('rs.sheet', S.sheetInfo); }
     if (data.lines && Array.isArray(data.lines.rows)) {
-      const meta = { at: Date.now(), skipped: +data.lines.skipped || 0, problem: String(data.lines.problem || '').slice(0, 200) };
+      const meta = { at: Date.now(), fmt: 2, skipped: +data.lines.skipped || 0, problem: String(data.lines.problem || '').slice(0, 200), cuc: !!data.lines.cuc,
+        ctypes: Array.isArray(data.lines.ctypes) ? data.lines.ctypes.slice(0, 200).map(String) : [], extra: Array.isArray(data.lines.extra) ? data.lines.extra : [] };
       setLines(data.lines.rows, meta); idb.set('lines', { rows: data.lines.rows, meta });
       if (askLines) { wantLines = false; if (S.tab === 'setup') toast(S.lines.size ? S.lines.size.toLocaleString() + ' TUCs loaded.' : 'No product list was found.'); }
     }
@@ -840,7 +869,7 @@ if (!IN_GOOGLE) window.addEventListener('hashchange', takeHandover);
   // The web app link arrives after the # when the phone is sent here from the Sheet's own page.
   // It is left in the address so a home screen icon made from this page opens already connected.
   if (!IN_GOOGLE && takeHandover()) return;
-  if (linked()) sync({ lines: !S.lines.size || !S.linesMeta || Date.now() - (S.linesMeta.at || 0) > 86400000 });
+  if (linked()) sync({ lines: !S.lines.size || !S.linesMeta || S.linesMeta.fmt !== 2 || Date.now() - (S.linesMeta.at || 0) > 86400000 });
 })();
 if (!IN_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
 if (window.__RS_TEST__) window.__rs = { S, onScan, parseScan, sync, IN_GOOGLE };
