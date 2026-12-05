@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en-GB">
 <head>
+<base target="_top">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -242,10 +243,12 @@ a.btn{text-decoration:none;display:inline-block}
           <button class="btn" id="syncBtn" data-act="sync-now">Sync now</button>
           <a class="btn ghost" id="sheetLink" target="_blank" rel="noopener" hidden>Open the Sheet</a>
         </div>
-        <p class="sub" id="connectHint"></p>
-        <div class="search">
-          <input id="cfgUrl" type="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste the web app link" aria-label="Web app link">
-          <button class="btn ghost" data-act="connect">Connect</button>
+        <div id="connectBox" style="display:grid;gap:10px">
+          <p class="sub" id="connectHint"></p>
+          <div class="search">
+            <input id="cfgUrl" type="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste the web app link" aria-label="Web app link">
+            <button class="btn ghost" data-act="connect">Connect</button>
+          </div>
         </div>
       </div>
       <div class="panel">
@@ -256,7 +259,7 @@ a.btn{text-decoration:none;display:inline-block}
       </div>
       <div class="panel" id="homePanel">
         <h2>Home screen icon</h2>
-        <p>Connect to the Sheet first. Then in Safari tap the Share button and choose Add to Home Screen. The icon opens the scanner full screen, already connected.</p>
+        <p id="homeText"></p>
       </div>
       <div class="panel">
         <h2>Sounds</h2>
@@ -307,6 +310,7 @@ a.btn{text-decoration:none;display:inline-block}
 <script>
 (() => {
 'use strict';
+const IN_GOOGLE = !!(window.google && google.script && google.script.run);
 const LEVELS = { '': 'Floor', BOT: 'Bottom shelf', TOP: 'Top shelf' };
 const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2 };
 
@@ -637,6 +641,8 @@ function renderFind() {
 }
 function errText(e) {
   if (!e) return '';
+  if (e.kind === 'auth') return 'Google wants you to sign in again. Close this page and open your Reserve Scanner link again. Scans on this phone are kept.';
+  if (e.kind === 'net' && IN_GOOGLE) return navigator.onLine === false ? 'No connection. Scans are kept on this phone and will save when you are back in range.' : 'Could not reach the Sheet. Scans are kept on this phone and it will keep trying.';
   if (e.kind === 'net') return navigator.onLine === false
     ? 'No connection. Scans are kept on this phone and will save when you are back in range.'
     : 'Could not reach the Sheet. Scans are kept on this phone and it will keep trying. If this never clears, check the web app is deployed with access set to Anyone.';
@@ -648,7 +654,7 @@ function errText(e) {
 function renderSetup() {
   const n = S.pending.length, st = $('saveStatus'), waiting = n + (n === 1 ? ' scan change is' : ' scan changes are') + ' waiting on this phone.';
   let s, msg, help = '';
-  if (!S.cfg) { s = 'wait'; msg = 'Not connected to a Sheet yet.' + (n ? ' ' + waiting : ''); help = 'Scanning works straight away and is kept on this phone. To save to your Google Sheet, open your Reserve Scanner web app link on this phone (it starts with script.google.com) and tap Open Reserve Scanner.'; }
+  if (!linked()) { s = 'wait'; msg = 'Not connected to a Sheet yet.' + (n ? ' ' + waiting : ''); help = 'Scanning works straight away and is kept on this phone. If your Sheet\'s web app is limited to people in your organisation, open that web app link instead: it runs this same scanner inside Google. This page can only save to a web app whose access is set to Anyone.'; }
   else if (S.syncErr) { s = S.syncErr.kind === 'net' || S.syncErr.kind === 'timeout' ? 'wait' : 'bad'; msg = errText(S.syncErr) + (n ? ' ' + waiting : ''); }
   else if (S.syncing) { s = 'busy'; msg = n ? 'Saving ' + n + (n === 1 ? ' change…' : ' changes…') : 'Checking the Sheet…'; }
   else if (n) { s = 'wait'; msg = waiting; }
@@ -656,20 +662,22 @@ function renderSetup() {
   else { s = 'ok'; msg = 'Everything is saved' + (S.sheetInfo && S.sheetInfo.name ? ' in ' + S.sheetInfo.name : '') + '. Last checked ' + fmtShort(S.snap.at) + '.'; }
   if (S.storeFail) { s = 'bad'; msg += ' This browser is blocking on-device storage, so unsaved scans would be lost if the page closes.'; }
   st.dataset.s = s; st.textContent = msg; $('saveHelp').textContent = help; $('saveHelp').hidden = !help;
-  $('syncBtn').hidden = !S.cfg; $('syncBtn').disabled = S.syncing;
+  $('syncBtn').hidden = !linked(); $('syncBtn').disabled = S.syncing;
+  $('connectBox').hidden = IN_GOOGLE;
   const link = $('sheetLink'), url = S.sheetInfo && typeof S.sheetInfo.url === 'string' && S.sheetInfo.url.startsWith('https://docs.google.com/') ? S.sheetInfo.url : '';
   link.hidden = !url; if (url) link.href = url;
-  $('connectHint').textContent = S.cfg ? 'To use a different Sheet, paste its web app link here.' : 'Or paste the web app link here.';
+  $('connectHint').textContent = S.cfg ? 'To use a different Sheet, paste its web app link here.' : 'To connect, paste the web app link here.';
   const lm = S.linesMeta, lst = $('linesStatus');
   if (S.linesBusy) { lst.dataset.s = 'busy'; lst.textContent = 'Fetching the product list from the Sheet…'; }
   else if (S.lines.size) { lst.dataset.s = 'ok'; lst.textContent = S.lines.size.toLocaleString() + ' TUCs loaded' + (lm && lm.at ? ', updated ' + fmtShort(lm.at) : '') + (lm && lm.skipped ? '. ' + lm.skipped + ' rows were skipped because the TUC or line number was missing' : '') + '.'; }
   else { lst.dataset.s = 'wait'; lst.textContent = lm && lm.problem ? lm.problem : lm && lm.at ? 'The TUC tab has no usable rows yet.' : 'No product list loaded yet.'; }
-  $('linesBtn').disabled = !S.cfg || S.linesBusy;
+  $('linesBtn').disabled = !linked() || S.linesBusy;
+  $('homeText').textContent = IN_GOOGLE ? 'In Safari tap the Share button and choose Add to Home Screen. The icon opens this page. If Google asks, sign in with your work account.' : 'Connect to the Sheet first. Then in Safari tap the Share button and choose Add to Home Screen. The icon opens the scanner full screen, already connected.';
   $('homePanel').hidden = !!(window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
 }
 function renderChip() {
   const n = S.pending.length, c = $('saveChip'); let s = 'ok', t = 'Saved';
-  if (!S.cfg) { s = 'wait'; t = n ? n + ' on this phone' : 'Not connected'; }
+  if (!linked()) { s = 'wait'; t = n ? n + ' on this phone' : 'Not connected'; }
   else if (S.syncErr) { s = S.syncErr.kind === 'net' || S.syncErr.kind === 'timeout' ? 'wait' : 'bad'; t = n ? n + ' waiting' : 'Not saving'; }
   else if (n) { s = 'busy'; t = 'Saving ' + n; }
   else if (!S.snap.at) { s = 'busy'; t = 'Connecting'; }
@@ -715,6 +723,7 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- saving to the Google Sheet ---------- */
+const linked = () => IN_GOOGLE || !!S.cfg;
 const EXEC_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^\/\s]+|macros)\/s\/[\w-]+\/exec$/;
 function execFrom(text) {
   let t = String(text || '').trim();
@@ -761,11 +770,25 @@ function wire(op) {
   const e = op.ev || {}, p = product(String(e.tuc));
   return { t: 'ev', id: e.id, ts: e.ts, a: e.a, loc: e.loc, tuc: e.tuc, note: e.note || '', line: p ? p.line : '', desc: p ? p.desc : '' };
 }
+// This one file is used in two places. Opened from the Sheet's own web app link it runs inside
+// Google, behind the Google sign-in, and talks to the Sheet script directly. Hosted as its own
+// page it posts to the web app link it was handed.
+function callSheet(body, ms) {
+  if (IN_GOOGLE) return new Promise((res, rej) => {
+    const t = setTimeout(() => rej({ kind: 'timeout' }), ms);
+    google.script.run
+      .withSuccessHandler(text => { clearTimeout(t); res(String(text)); })
+      .withFailureHandler(err => { clearTimeout(t); const m = String((err && err.message) || err || ''); rej(/network|connection|http 0|failed to fetch|offline/i.test(m) ? { kind: 'net' } : /authori[sz]|sign in|log ?in|permission/i.test(m) ? { kind: 'auth' } : { kind: 'script', message: m }); })
+      .scannerSync(JSON.stringify(body));
+  });
+  const ctl = new AbortController(), kill = setTimeout(() => ctl.abort(), ms);
+  return fetch(S.cfg.url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctl.signal }).then(r => r.text()).finally(() => clearTimeout(kill));
+}
 let syncT = null, syncAgain = false, wantLines = false, backoff = 0;
 function scheduleSync(ms) { clearTimeout(syncT); syncT = setTimeout(() => sync(), ms); }
 async function sync(opts) {
   if (opts && opts.lines) wantLines = true;
-  if (!S.cfg) { S.linesBusy = false; return render(); }
+  if (!linked()) { S.linesBusy = false; return render(); }
   if (S.syncing) { syncAgain = true; return; }
   S.syncing = true; clearTimeout(syncT);
   const batch = S.pending.slice(0, 500), askLines = wantLines;
@@ -773,11 +796,7 @@ async function sync(opts) {
   render();
   let ok = false;
   try {
-    const ctl = new AbortController(), kill = setTimeout(() => ctl.abort(), askLines ? 90000 : 45000);
-    let res;
-    try { res = await fetch(S.cfg.url, { method: 'POST', body: JSON.stringify({ v: 1, ops: batch.map(wire), lines: askLines }), redirect: 'follow', signal: ctl.signal }); }
-    finally { clearTimeout(kill); }
-    const text = await res.text(); let data = null;
+    const text = await callSheet({ v: 1, ops: batch.map(wire), lines: askLines }, askLines ? 120000 : 45000); let data = null;
     try { data = JSON.parse(text); } catch { }
     if (!data || typeof data !== 'object') throw { kind: /<html|<!doctype/i.test(text) ? 'html' : 'bad' };
     if (!data.ok) throw { kind: 'script', message: String(data.error || '') };
@@ -807,24 +826,24 @@ derive(); render();
 let wake = null;
 async function requestWake() { try { if (navigator.wakeLock && !document.hidden) wake = await navigator.wakeLock.request('screen'); } catch { } }
 requestWake();
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; requestWake(); if (S.cfg && (S.pending.length || Date.now() - S.snap.at > 30000)) scheduleSync(200); });
-window.addEventListener('online', () => { if (S.cfg) scheduleSync(200); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; requestWake(); if (linked() && (S.pending.length || Date.now() - S.snap.at > 30000)) scheduleSync(200); });
+window.addEventListener('online', () => { if (linked()) scheduleSync(200); });
 function takeHandover() {
   const handed = /[#&]connect=/.test(location.hash) ? execFrom(location.hash) : null;
   if (!handed || (S.cfg && S.cfg.url === handed)) return false;
   setCfg(handed); toast('Connected to your Sheet.'); return true;
 }
-window.addEventListener('hashchange', takeHandover);
+if (!IN_GOOGLE) window.addEventListener('hashchange', takeHandover);
 (async () => {
   const saved = await idb.get('lines');
   if (saved && Array.isArray(saved.rows)) { setLines(saved.rows, saved.meta); derive(); render(); }
   // The web app link arrives after the # when the phone is sent here from the Sheet's own page.
   // It is left in the address so a home screen icon made from this page opens already connected.
-  if (takeHandover()) return;
-  if (S.cfg) sync({ lines: !S.lines.size || !S.linesMeta || Date.now() - (S.linesMeta.at || 0) > 86400000 });
+  if (!IN_GOOGLE && takeHandover()) return;
+  if (linked()) sync({ lines: !S.lines.size || !S.linesMeta || Date.now() - (S.linesMeta.at || 0) > 86400000 });
 })();
-if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
-if (window.__RS_TEST__) window.__rs = { S, onScan, parseScan, sync };
+if (!IN_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
+if (window.__RS_TEST__) window.__rs = { S, onScan, parseScan, sync, IN_GOOGLE };
 })();
 </script>
 </body>
