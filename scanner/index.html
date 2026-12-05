@@ -251,7 +251,7 @@ a.btn{text-decoration:none;display:inline-block}
       <div class="panel">
         <h2>Product list</h2>
         <div class="status" id="linesStatus" data-s="wait">No product list loaded yet</div>
-        <p>Put TUC, line number and description in columns A to C of the Sheet's Lines tab, then update here. Until then scans are logged by TUC and pick up their line number once the list is loaded.</p>
+        <p>The list is read from the Sheet's TUC tab, using the columns headed TUC, Line Num and Longname. Until it is loaded, scans are logged by TUC and pick up their line number afterwards.</p>
         <div class="btnrow"><button class="btn" id="linesBtn" data-act="lines-update">Update product list from the Sheet</button></div>
       </div>
       <div class="panel" id="homePanel">
@@ -663,7 +663,7 @@ function renderSetup() {
   const lm = S.linesMeta, lst = $('linesStatus');
   if (S.linesBusy) { lst.dataset.s = 'busy'; lst.textContent = 'Fetching the product list from the Sheet…'; }
   else if (S.lines.size) { lst.dataset.s = 'ok'; lst.textContent = S.lines.size.toLocaleString() + ' TUCs loaded' + (lm && lm.at ? ', updated ' + fmtShort(lm.at) : '') + (lm && lm.skipped ? '. ' + lm.skipped + ' rows were skipped because the TUC or line number was missing' : '') + '.'; }
-  else { lst.dataset.s = 'wait'; lst.textContent = lm && lm.at ? 'The Lines tab is empty. Add your product list there, then update.' : 'No product list loaded yet.'; }
+  else { lst.dataset.s = 'wait'; lst.textContent = lm && lm.problem ? lm.problem : lm && lm.at ? 'The TUC tab has no usable rows yet.' : 'No product list loaded yet.'; }
   $('linesBtn').disabled = !S.cfg || S.linesBusy;
   $('homePanel').hidden = !!(window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
 }
@@ -786,9 +786,9 @@ async function sync(opts) {
     ls.set('rs.snap', S.snap);
     if (data.sheet && typeof data.sheet === 'object') { S.sheetInfo = { name: String(data.sheet.name || ''), url: String(data.sheet.url || '') }; ls.set('rs.sheet', S.sheetInfo); }
     if (data.lines && Array.isArray(data.lines.rows)) {
-      const meta = { at: Date.now(), skipped: +data.lines.skipped || 0 };
+      const meta = { at: Date.now(), skipped: +data.lines.skipped || 0, problem: String(data.lines.problem || '').slice(0, 200) };
       setLines(data.lines.rows, meta); idb.set('lines', { rows: data.lines.rows, meta });
-      if (askLines) { wantLines = false; if (S.tab === 'setup') toast(S.lines.size ? S.lines.size.toLocaleString() + ' TUCs loaded.' : 'The Lines tab is empty.'); }
+      if (askLines) { wantLines = false; if (S.tab === 'setup') toast(S.lines.size ? S.lines.size.toLocaleString() + ' TUCs loaded.' : 'No product list was found.'); }
     }
     S.syncErr = null; backoff = 0; ok = true;
   } catch (e) {
