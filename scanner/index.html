@@ -71,20 +71,26 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .view{display:flex;flex-direction:column;gap:12px;padding-block:2px 18px}
 
 /* current location plate */
-.plate{background:var(--plate);color:var(--plate-ink);border-radius:var(--r);padding:12px 14px 12px;
-  border-bottom:4px solid var(--plate-shade);display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center}
-.plate-label{font-size:12px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;opacity:.75;grid-column:1/-1}
-.plate-code{font-family:var(--display);font-weight:700;font-size:64px;line-height:.95;letter-spacing:.01em;min-width:0;overflow-wrap:anywhere}
-.plate-code.empty{font-size:30px;line-height:1.1;padding-block:8px}
-.plate-sub{font-size:15px;font-weight:600;grid-column:1/-1}
-.plate-btn{background:var(--plate-ink);color:var(--plate);border-radius:8px;padding:12px 16px;font-weight:600;font-size:16px;align-self:center}
+.plate{background:var(--plate);color:var(--plate-ink);border-radius:var(--r);padding:12px 12px 12px 14px;
+  border-bottom:4px solid var(--plate-shade);display:grid;grid-template-columns:1fr auto;gap:10px 12px;align-items:center}
+.plate-main{position:relative;display:block;min-width:0;grid-column:1/-1}
+.plate-main select{-webkit-appearance:none;appearance:none;display:block;width:100%;margin:0;font:600 20px/1.2 var(--body);color:var(--plate-ink);
+  background:rgba(255,255,255,.4);border:2px solid var(--plate-ink);border-radius:8px;padding:10px 42px 10px 12px;text-overflow:ellipsis}
+.plate-main::after{content:"";position:absolute;right:17px;top:50%;width:10px;height:10px;border-right:3px solid var(--plate-ink);border-bottom:3px solid var(--plate-ink);
+  transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.plate-loc{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;min-width:0}
+.plate-code{font-family:var(--display);font-weight:700;font-size:51px;line-height:.95;letter-spacing:.01em;min-width:0;overflow-wrap:anywhere}
+.plate-code.blank{font-size:26px;line-height:1.1}
+.plate-sub{font-size:18px;font-weight:600}
+.plate-hint{font-size:15px;font-weight:600;flex-basis:100%}
+.plate-btn{background:var(--plate-ink);color:var(--plate);border-radius:12px;width:96px;height:96px;font-weight:600;font-size:22px;align-self:center}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
 .seg button{padding:12px 6px;font-weight:600;font-size:15px;border-right:1px solid var(--line);min-width:0}
 .seg button:last-child{border-right:0}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
 .seg.small button{padding:8px 6px;font-size:14px}
-.row2{display:grid;grid-template-columns:1.6fr 1fr;gap:8px}
 
 .scanbar{display:flex;align-items:center;gap:10px;border:2px solid var(--line);background:var(--surface);border-radius:var(--r);padding:10px 12px}
 .scanbar .dot{width:12px;height:12px;border-radius:50%;background:var(--muted);flex:none}
@@ -188,28 +194,26 @@ a.btn{text-decoration:none;display:inline-block}
 
 <div class="app" id="app">
   <header class="top gut">
-    <div class="brand">Reserve Scanner</div>
+    <div class="brand" id="brand">Scanning into:</div>
     <button class="chip" id="saveChip" data-s="wait" data-act="tab" data-tab="setup" aria-label="Saving status"><i></i><span id="saveChipText">Not connected</span></button>
   </header>
 
   <main id="main">
     <section class="view gut" id="view-scan" aria-label="Scan">
       <div class="plate">
-        <div class="plate-label" id="plateLabel">Scanning into</div>
-        <div class="plate-code empty" id="plateCode">No location yet</div>
+        <label class="plate-main"><span class="vh">Main location</span><select id="mainSel" aria-label="Main location"></select></label>
+        <div class="plate-loc">
+          <div class="plate-code blank" id="plateCode">No location yet</div>
+          <div class="plate-sub" id="plateSub"></div>
+          <div class="plate-hint" id="plateHint">Scan a location label, or tap Choose.</div>
+        </div>
         <button class="plate-btn" id="changeLoc" data-act="pad">Choose</button>
-        <div class="plate-sub" id="plateSub">Scan a location label, or tap Choose.</div>
       </div>
-      <div class="row2" id="locControls" hidden>
-        <div class="seg" role="group" aria-label="Level at this location" id="levelSeg">
-          <button data-act="level" data-level="" aria-pressed="true">Floor</button>
-          <button data-act="level" data-level="BOT" aria-pressed="false">Bottom shelf</button>
-          <button data-act="level" data-level="TOP" aria-pressed="false">Top shelf</button>
-        </div>
-        <div class="seg" role="group" aria-label="What is on the floor here" id="typeSeg">
-          <button data-act="type" data-type="cage" aria-pressed="false">Cage</button>
-          <button data-act="type" data-type="pallet" aria-pressed="false">Pallet</button>
-        </div>
+      <div class="seg" role="group" aria-label="Where at this location" id="posSeg" hidden>
+        <button data-act="pos" data-pos="cage" aria-pressed="false">Cage</button>
+        <button data-act="pos" data-pos="pallet" aria-pressed="false">Pallet</button>
+        <button data-act="pos" data-pos="BOT" aria-pressed="false">Bottom shelf</button>
+        <button data-act="pos" data-pos="TOP" aria-pressed="false">Top shelf</button>
       </div>
       <div class="scanbar" id="scanbar" data-on="0">
         <span class="dot"></span>
@@ -250,6 +254,11 @@ a.btn{text-decoration:none;display:inline-block}
             <button class="btn ghost" data-act="connect">Connect</button>
           </div>
         </div>
+      </div>
+      <div class="panel">
+        <h2>Main locations</h2>
+        <div class="status" id="mainsStatus" data-s="ok"></div>
+        <p>The list comes from the Sheet's Main Locations tab, one name per row under the heading Main Locations. The first one is the default. Add a row there, then tap Sync now, and it appears in the picker on the Scan tab.</p>
       </div>
       <div class="panel">
         <h2>Product list</h2>
@@ -295,10 +304,11 @@ a.btn{text-decoration:none;display:inline-block}
     <div class="locgrid" id="padRecent"></div>
     <div class="keys" id="padLetters"></div>
     <div class="keys digits" id="padDigits"></div>
-    <div class="seg small" role="group" aria-label="Level" id="padLevel">
-      <button data-act="padlevel" data-level="" aria-pressed="true">Floor</button>
-      <button data-act="padlevel" data-level="BOT" aria-pressed="false">Bottom shelf</button>
-      <button data-act="padlevel" data-level="TOP" aria-pressed="false">Top shelf</button>
+    <div class="seg small" role="group" aria-label="Where at this location" id="padPos">
+      <button data-act="padpos" data-pos="cage" aria-pressed="false">Cage</button>
+      <button data-act="padpos" data-pos="pallet" aria-pressed="false">Pallet</button>
+      <button data-act="padpos" data-pos="BOT" aria-pressed="false">Bottom shelf</button>
+      <button data-act="padpos" data-pos="TOP" aria-pressed="false">Top shelf</button>
     </div>
     <div class="btnrow">
       <button class="btn ghost" data-act="padclose" style="flex:1">Cancel</button>
@@ -311,7 +321,12 @@ a.btn{text-decoration:none;display:inline-block}
 (() => {
 'use strict';
 const IN_GOOGLE = !!(window.google && google.script && google.script.run);
-const LEVELS = { '': 'Floor', BOT: 'Bottom shelf', TOP: 'Top shelf' };
+const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf' };
+// The place being worked in (a warehouse, a lockup, a shopfloor stack). The list comes from the
+// Sheet's Main Locations tab. Its first entry is the default, and scans made before main
+// locations existed belong to it.
+const DEFAULT_MAIN = 'Ambient Warehouse';
+const cleanMain = v => String(v ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, 40);
 const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2 };
 
 const $ = id => document.getElementById(id);
@@ -329,24 +344,34 @@ const newId = () => 'e' + Date.now().toString(36).padStart(9, '0') + Math.random
 
 const S = {
   cfg: null, snap: { stock: [], types: {}, at: 0 }, sheetInfo: null, syncErr: null, syncing: false,
-  pending: [], cur: null,
+  pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, oldScript: false,
   stock: new Map(), byTuc: new Map(), types: new Map(),
   lines: new Map(), byLine: new Map(), byCuc: new Map(), linesMeta: null, linesBusy: false,
-  undo: [], last: null, tab: 'scan', q: '', ask: null, pad: { text: '', level: '' },
+  undo: [], last: null, tab: 'scan', q: '', qMain: '', ask: null, pad: { text: '', pos: '' },
 };
 { const c = ls.get('rs.cfg', null); if (c && typeof c.url === 'string') S.cfg = { url: c.url }; }
-{ const s = ls.get('rs.snap', null); if (s && Array.isArray(s.stock)) S.snap = { stock: s.stock, types: s.types && typeof s.types === 'object' ? s.types : {}, at: +s.at || 0 }; }
+{ const s = ls.get('rs.snap', null); if (s && Array.isArray(s.stock)) S.snap = { stock: s.stock, types: s.types && typeof s.types === 'object' ? s.types : [], at: +s.at || 0 }; }
+{ const m = ls.get('rs.mains', null), a = Array.isArray(m) ? m.map(cleanMain).filter(Boolean) : []; if (a.length) S.mains = a; }
+S.main = cleanMain(ls.get('rs.main', '')) || S.mains[0];
+const defMain = () => S.mains[0] || DEFAULT_MAIN;
 { const i = ls.get('rs.sheet', null); if (i && typeof i === 'object') S.sheetInfo = i; }
 { const p = ls.get('rs.pending', []); S.pending = Array.isArray(p) ? p.filter(o => o && typeof o === 'object') : []; }
 { const c = ls.get('rs.cur', null); if (c && typeof c.base === 'string' && /^[A-Z]+\d+$/.test(c.base)) S.cur = { base: c.base, level: c.level === 'BOT' || c.level === 'TOP' ? c.level : '' }; }
 const savePending = () => { if (!ls.set('rs.pending', S.pending)) S.storeFail = true; };
 
 /* ---------- locations and barcodes ---------- */
+// A location is kept as "<code>@<main location>", for example "B6-TOP@Ambient Warehouse".
+// A key with no main location is one saved by an earlier version, and belongs to the default.
+const LOC_RE = /^([A-Z]{1,6})(\d{1,4})(?:-(BOT|TOP))?$/;
 function splitLoc(key) {
-  const m = /^([A-Z]{1,6})(\d{1,4})(?:-(BOT|TOP))?$/.exec(String(key));
-  return m ? { aisle: m[1], num: +m[2], base: m[1] + m[2], level: m[3] || '' } : null;
+  const k = String(key), i = k.indexOf('@'), code = i < 0 ? k : k.slice(0, i), main = (i < 0 ? '' : cleanMain(k.slice(i + 1))) || defMain();
+  const m = LOC_RE.exec(code); if (!m) return null;
+  const base = m[1] + m[2];
+  return { aisle: m[1], num: +m[2], base, level: m[3] || '', main, code, key: code + '@' + main, baseKey: base + '@' + main };
 }
-const locKey = (base, level) => level ? base + '-' + level : base;
+const locCode = (base, level) => level ? base + '-' + level : base;
+const locKey = (base, level, main) => locCode(base, level) + '@' + (main || S.main);
+const curKey = () => locKey(S.cur.base, S.cur.level, S.main);
 function parseLoc(raw) {
   let u = String(raw).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   u = u.replace(/^LOC-/, '');
@@ -368,24 +393,33 @@ function parseScan(raw) {
   const loc = parseLoc(s);
   return loc ? { kind: 'loc', base: loc.base, level: loc.level } : { kind: 'bad', raw: s };
 }
+const mainRank = m => { const i = S.mains.indexOf(m); return i < 0 ? 999 : i; };
+const cmpMain = (a, b) => mainRank(a) - mainRank(b) || a.localeCompare(b);
 function cmpLoc(a, b) {
   const x = splitLoc(a), y = splitLoc(b);
   if (!x || !y) return String(a).localeCompare(String(b));
-  return x.aisle.localeCompare(y.aisle) || x.num - y.num || LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level];
+  return cmpMain(x.main, y.main) || x.aisle.localeCompare(y.aisle) || x.num - y.num || LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level];
 }
-function locLabel(key) { const s = splitLoc(key); return s ? s.base + (s.level ? ' ' + LEVELS[s.level].toLowerCase() : '') : String(key); }
-const typeLabel = base => { const t = S.types.get(base); return t === 'cage' ? 'Cage' : t === 'pallet' ? 'Pallet' : ''; };
+// "B6 top shelf", with the main location added only when it is not the one being worked in.
+function locLabel(key) { const s = splitLoc(key); return s ? s.base + (s.level ? ' ' + LEVELS[s.level].toLowerCase() : '') + (s.main !== S.main ? ' in ' + s.main : '') : String(key); }
+const noteLoc = (key, main) => { const s = splitLoc(key); return s ? s.code + (s.main !== main ? ' (' + s.main + ')' : '') : String(key); };
+const typeOf = baseKey => S.types.get(baseKey) || '';
+const typeLabel = baseKey => { const t = typeOf(baseKey); return t === 'cage' ? 'Cage' : t === 'pallet' ? 'Pallet' : ''; };
+// Where at a location: Cage or Pallet (whichever stands on the floor there), Bottom shelf or Top shelf.
+const posLabel = key => { const s = splitLoc(key); return !s ? '' : s.level ? LEVELS[s.level] : typeLabel(s.baseKey); };
 const product = tuc => S.lines.get(tuc) || null;
 
 /* ---------- state ---------- */
 function derive() {
   const stock = new Map(), types = new Map();
-  const put = (loc, tuc, v) => { if (!splitLoc(loc) || !/^\d+$/.test(tuc)) return; let m = stock.get(loc); if (!m) { m = new Map(); stock.set(loc, m); } m.set(tuc, v); };
-  for (const r of S.snap.stock) if (Array.isArray(r)) put(String(r[0]), String(r[1]), +r[2] || 0);
-  for (const b in S.snap.types) if (S.snap.types[b] === 'cage' || S.snap.types[b] === 'pallet') types.set(b, S.snap.types[b]);
+  const put = (key, tuc, v) => { const s = splitLoc(key); if (!s || !/^\d+$/.test(tuc)) return; let m = stock.get(s.key); if (!m) { m = new Map(); stock.set(s.key, m); } m.set(tuc, v); };
+  const setType = (key, type) => { const s = splitLoc(key); if (!s || s.level) return; if (type === 'cage' || type === 'pallet') types.set(s.baseKey, type); else types.delete(s.baseKey); };
+  for (const r of S.snap.stock) if (Array.isArray(r)) put(String(r[0]) + '@' + cleanMain(r[3]), String(r[1]), +r[2] || 0);
+  if (Array.isArray(S.snap.types)) { for (const t of S.snap.types) if (Array.isArray(t)) setType(String(t[1]) + '@' + cleanMain(t[0]), t[2]); }
+  else for (const b in S.snap.types) setType(b, S.snap.types[b]);
   for (const op of S.pending) {
-    if (op.t === 'item') put(op.loc, op.tuc, op.v);
-    else if (op.t === 'type') { if (op.type) types.set(op.loc, op.type); else types.delete(op.loc); }
+    if (op.t === 'item') put(String(op.loc), String(op.tuc), op.v);
+    else if (op.t === 'type') setType(String(op.loc), op.type);
   }
   const byTuc = new Map();
   for (const [loc, m] of stock) {
@@ -399,10 +433,18 @@ const evOp = (a, loc, tuc, note) => ({ t: 'ev', ev: { id: newId(), ts: Date.now(
 
 function setLoc(base, level, quiet) {
   S.cur = { base, level: level || '' }; ls.set('rs.cur', S.cur);
-  const key = locKey(base, S.cur.level), n = (S.stock.get(key) || new Map()).size;
+  const key = curKey(), n = (S.stock.get(key) || new Map()).size;
   S.last = { k: 'loc', status: 'Location set', title: locLabel(key), sub: n ? n + (n === 1 ? ' line' : ' lines') + ' already logged here.' : 'Nothing logged here yet. Scan the first product.' };
   if (!quiet) signal('loc');
   render();
+}
+// Changing the main location clears the location, so nothing is logged to the old place by mistake.
+function setMain(name) {
+  name = cleanMain(name); if (!name || name === S.main) return;
+  S.main = name; ls.set('rs.main', name);
+  S.cur = null; ls.set('rs.cur', null);
+  S.last = { k: 'loc', status: 'Main location set', title: name, sub: 'Now scan a location label, or tap Choose.' };
+  signal('loc'); render();
 }
 function describe(tuc) { const p = product(tuc); return { title: p ? p.line : 'TUC ' + tuc, desc: p ? p.desc : '' }; }
 // A scanned number is checked against the TUCs first. Only if it is not one of those is it
@@ -418,7 +460,7 @@ function logScan(code) {
 }
 function logTuc(tuc, via) {
   if (!S.cur) { S.last = { k: 'bad', status: 'Not logged', title: 'Scan a location first', sub: 'Scan a location label, or tap Choose on the yellow plate.' }; signal('bad'); return render(); }
-  const here = locKey(S.cur.base, S.cur.level), locs = S.byTuc.get(tuc) || [], d = describe(tuc);
+  const here = curKey(), locs = S.byTuc.get(tuc) || [], d = describe(tuc);
   if (locs.includes(here)) { S.last = { k: 'same', status: 'Already logged here', title: d.title, sub: d.desc, tuc, via }; signal('same'); return render(); }
   if (locs.length) { openAsk(tuc, here, locs.slice().sort(cmpLoc), via); return signal('alert'); }
   doAdd(here, tuc, '', via);
@@ -437,7 +479,7 @@ function doMove(from, to, tuc, via) {
   S.undo.push({ k: 'move', from, to, tuc, v: old });
   S.last = { k: 'ok', status: 'Moved from ' + locLabel(from) + ' to ' + locLabel(to), title: d.title, sub: d.desc, tuc, via };
   signal('ok');
-  pushOps([{ t: 'item', loc: from, tuc, v: -nowSec() }, { t: 'item', loc: to, tuc, v: nowSec() }, evOp('MOVE', to, tuc, ['from ' + from, viaNote(via)].filter(Boolean).join('; '))]);
+  pushOps([{ t: 'item', loc: from, tuc, v: -nowSec() }, { t: 'item', loc: to, tuc, v: nowSec() }, evOp('MOVE', to, tuc, ['from ' + noteLoc(from, splitLoc(to).main), viaNote(via)].filter(Boolean).join('; '))]);
 }
 function doRemove(loc, tuc) {
   const old = (S.stock.get(loc) || new Map()).get(tuc); if (!(old > 0)) return;
@@ -449,13 +491,21 @@ function undo() {
   const u = S.undo.pop(); if (!u) return;
   const d = describe(u.tuc);
   if (u.k === 'add') { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Taken back out of ' + locLabel(u.loc) + '.' }; pushOps([{ t: 'item', loc: u.loc, tuc: u.tuc, v: -nowSec() }, evOp('UNDO', u.loc, u.tuc, 'undid add')]); }
-  else if (u.k === 'move') { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Back in ' + locLabel(u.from) + ' only.' }; pushOps([{ t: 'item', loc: u.to, tuc: u.tuc, v: -nowSec() }, { t: 'item', loc: u.from, tuc: u.tuc, v: u.v }, evOp('UNDO', u.from, u.tuc, 'undid move to ' + u.to)]); }
+  else if (u.k === 'move') { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Back in ' + locLabel(u.from) + ' only.' }; pushOps([{ t: 'item', loc: u.to, tuc: u.tuc, v: -nowSec() }, { t: 'item', loc: u.from, tuc: u.tuc, v: u.v }, evOp('UNDO', u.from, u.tuc, 'undid move to ' + noteLoc(u.to, splitLoc(u.from).main))]); }
   else { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Back in ' + locLabel(u.loc) + '.' }; pushOps([{ t: 'item', loc: u.loc, tuc: u.tuc, v: u.v }, evOp('UNDO', u.loc, u.tuc, 'undid remove')]); }
   signal('tick');
 }
-function setType(base, type) {
-  const next = S.types.get(base) === type ? '' : type;
-  pushOps([{ t: 'type', loc: base, type: next }]); signal('tick');
+function setType(baseKey, type) {
+  const s = splitLoc(baseKey); if (!s || (type !== 'cage' && type !== 'pallet') || typeOf(s.baseKey) === type) return;
+  pushOps([{ t: 'type', loc: s.baseKey, type }]);
+}
+// The four-way choice under the plate: Cage and Pallet say what stands on the floor at this
+// location and scan into it. Bottom shelf and Top shelf scan into the shelves above.
+function setPos(pos) {
+  if (!S.cur) return;
+  if (pos === 'cage' || pos === 'pallet') { setLoc(S.cur.base, '', true); setType(locKey(S.cur.base, '', S.main), pos); }
+  else if (pos === 'BOT' || pos === 'TOP') setLoc(S.cur.base, pos, true);
+  signal('tick'); render();
 }
 
 /* ---------- repeat-scan question ---------- */
@@ -475,7 +525,7 @@ function closeAsk() { S.ask = null; $('askModal').hidden = true; focusScan(); }
 function openPick(cuc, tucs) {
   S.ask = { pick: true, cuc, tucs };
   let h = '<div class="ask-alert">This unit barcode comes in ' + tucs.length + ' different cases</div>' +
-    '<h2 id="askTitle">Which case is here?</h2><p class="sub">Unit barcode ' + esc(cuc) + ', scanning into ' + esc(locLabel(locKey(S.cur.base, S.cur.level))) + '.</p>';
+    '<h2 id="askTitle">Which case is here?</h2><p class="sub">Unit barcode ' + esc(cuc) + ', scanning into ' + esc(locLabel(curKey())) + '.</p>';
   for (const t of tucs) { const p = product(t) || { line: '', desc: '', ct: '' }; h += '<button class="bigbtn" data-act="pick-tuc" data-tuc="' + esc(t) + '">' + esc(p.line) + (p.ct ? ' · ' + esc(p.ct) : '') + '<small>' + esc(p.desc) + (p.desc ? ' · ' : '') + 'TUC ' + esc(t) + '</small></button>'; }
   h += '<button class="bigbtn" data-act="ask-cancel">Cancel<small>Logs nothing for this scan.</small></button>';
   $('askSheet').innerHTML = h; $('askModal').hidden = false;
@@ -483,25 +533,32 @@ function openPick(cuc, tucs) {
 
 /* ---------- location pad ---------- */
 function openPad() {
-  S.pad = { text: '', level: '' };
+  S.pad = { text: '', pos: '' };
   if (!$('padLetters').childElementCount) {
     $('padLetters').innerHTML = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(c => '<button data-act="padkey" data-key="' + c + '">' + c + '</button>').join('') + '<button class="wide2" data-act="padback">Delete</button>';
     $('padDigits').innerHTML = '123456789'.split('').concat(['0']).map(c => '<button data-act="padkey" data-key="' + c + '">' + c + '</button>').join('');
   }
-  const bases = new Set(); for (const k of S.stock.keys()) { const s = splitLoc(k); if (s) bases.add(s.base); }
-  const recent = (ls.get('rs.recent', []) || []).filter(b => typeof b === 'string' && splitLoc(b)).slice(0, 8);
-  $('padRecent').innerHTML = recent.map(b => '<button class="locchip" data-act="padpick" data-base="' + esc(b) + '"><b>' + esc(b) + '</b></button>').join('');
+  $('padRecent').innerHTML = recentBases().map(b => '<button class="locchip" data-act="padpick" data-base="' + esc(b) + '"><b>' + esc(b) + '</b></button>').join('');
   renderPad(); $('padModal').hidden = false;
 }
 function renderPad() {
-  const t = S.pad.text, ok = !!parseLoc(t) && /\d$/.test(t);
+  const t = S.pad.text, p = /\d$/.test(t) ? parseLoc(t) : null;
   $('padDisplay').textContent = t || 'Aisle letters, then number'; $('padDisplay').classList.toggle('ph', !t);
-  $('padOk').disabled = !ok;
-  for (const b of $('padLevel').children) b.setAttribute('aria-pressed', String(b.dataset.level === S.pad.level));
+  $('padOk').disabled = !p;
+  const shown = S.pad.pos || (p ? typeOf(locKey(p.base, '', S.main)) : '');
+  for (const b of $('padPos').children) b.setAttribute('aria-pressed', String(b.dataset.pos === shown));
 }
 function closePad() { $('padModal').hidden = true; focusScan(); }
-function padOk() { const p = parseLoc(S.pad.text); if (!p) return; closePad(); rememberLoc(p.base); setLoc(p.base, S.pad.level); }
-function rememberLoc(base) { const r = (ls.get('rs.recent', []) || []).filter(b => b !== base); r.unshift(base); ls.set('rs.recent', r.slice(0, 8)); }
+function padOk() {
+  const p = parseLoc(S.pad.text), pos = S.pad.pos; if (!p) return;
+  closePad(); rememberLoc(p.base);
+  setLoc(p.base, pos === 'BOT' || pos === 'TOP' ? pos : '');
+  if (pos === 'cage' || pos === 'pallet') setType(locKey(p.base, '', S.main), pos);
+}
+// Recently used locations, remembered for each main location.
+const recentAll = () => (ls.get('rs.recent', []) || []).map(splitLoc).filter(s => s && !s.level).map(s => s.baseKey);
+const recentBases = () => recentAll().filter(k => splitLoc(k).main === S.main).map(k => splitLoc(k).base).slice(0, 8);
+function rememberLoc(base) { const k = locKey(base, '', S.main), r = recentAll().filter(b => b !== k); r.unshift(k); ls.set('rs.recent', r.slice(0, 40)); }
 
 /* ---------- scan input ---------- */
 function onScan(raw) {
@@ -509,7 +566,7 @@ function onScan(raw) {
   unlockAudio();
   if (S.ask) { toast('Choose an option for the last scan first.'); return signal('bad'); }
   if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); rememberLoc(p.base); setLoc(p.base, p.level); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
-  if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? locKey(p.base, p.level) : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; signal('tick'); return renderFind(); }
+  if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = ''; signal('tick'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
   if (p.kind === 'loc') { rememberLoc(p.base); return setLoc(p.base, p.level); }
   if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product barcode or a location label.' }; signal('bad'); return render(); }
@@ -530,8 +587,11 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter') { if (keyBuf) { e.preventDefault(); const v = keyBuf; keyBuf = ''; clearTimeout(keyT); onScan(v); } return; }
   if (e.key.length === 1) { keyBuf += e.key; clearTimeout(keyT); keyT = setTimeout(() => { const v = keyBuf; keyBuf = ''; if (v.length >= 6) onScan(v); }, 450); }
 });
-$('q').addEventListener('input', () => { S.q = $('q').value.trim(); renderFind(); });
-$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } S.q = $('q').value.trim(); renderFind(); $('q').select(); } });
+$('q').addEventListener('input', () => { S.q = $('q').value.trim(); S.qMain = ''; renderFind(); });
+// The phone shows its own picker for this list: a menu on iPhone, a list on Android.
+$('mainSel').addEventListener('change', e => { setMain(e.target.value); e.target.blur(); focusScan(); });
+$('mainSel').addEventListener('blur', () => setTimeout(() => { if (wantsScanFocus()) focusScan(); }, 120));
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } S.q = $('q').value.trim(); S.qMain = ''; renderFind(); $('q').select(); } });
 
 /* ---------- sound and flash ---------- */
 let actx = null;
@@ -572,24 +632,29 @@ function itemHTML(loc, tuc, ts) {
   const p = product(tuc), noList = !S.lines.size;
   return '<li class="item"><div class="item-line' + (p ? '' : ' none') + '">' + esc(p ? p.line : noList ? 'TUC' : 'No line') + '</div>' +
     '<div class="item-main"><div class="item-desc">' + esc(p ? p.desc : noList ? 'Line number appears once the product list is loaded' : 'Not in the product list') + '</div><div class="item-meta">' + esc(tuc) + ' · ' + esc(fmtShort(ts * 1000)) + '</div></div>' +
-    '<button class="xbtn" data-act="remove" data-loc="' + esc(loc) + '" data-tuc="' + esc(tuc) + '" aria-label="Remove ' + esc(p ? p.line : tuc) + ' from ' + esc(loc) + '">Remove</button></li>';
+    '<button class="xbtn" data-act="remove" data-loc="' + esc(loc) + '" data-tuc="' + esc(tuc) + '" aria-label="Remove ' + esc(p ? p.line : tuc) + ' from ' + esc(locLabel(loc)) + '">Remove</button></li>';
 }
 const sortedItems = loc => Array.from(S.stock.get(loc) || []).sort((a, b) => b[1] - a[1]);
+function renderMainSel() {
+  const sel = $('mainSel'), names = S.mains.includes(S.main) ? S.mains : S.mains.concat([S.main]), sig = names.join('|');
+  if (sel.dataset.sig !== sig) { sel.innerHTML = names.map(n => '<option>' + esc(n) + '</option>').join(''); sel.dataset.sig = sig; }
+  if (sel.value !== S.main) sel.value = S.main;
+}
 function renderScan() {
   const cur = S.cur, code = $('plateCode');
+  renderMainSel();
   if (cur) {
-    const key = locKey(cur.base, cur.level), ty = typeLabel(cur.base);
-    code.textContent = cur.base; code.classList.remove('empty');
-    $('plateSub').textContent = LEVELS[cur.level] + (ty && !cur.level ? ' · ' + ty : '') + (ty && cur.level ? ' above the ' + ty.toLowerCase() : '');
-    $('changeLoc').textContent = 'Change'; $('locControls').hidden = false;
-    for (const b of $('levelSeg').children) b.setAttribute('aria-pressed', String(b.dataset.level === cur.level));
-    for (const b of $('typeSeg').children) b.setAttribute('aria-pressed', String(S.types.get(cur.base) === b.dataset.type));
+    const key = curKey(), pos = cur.level || typeOf(locKey(cur.base, '', S.main));
+    code.textContent = cur.base; code.classList.remove('blank');
+    $('plateSub').textContent = posLabel(key) || 'Cage or pallet?'; $('plateHint').hidden = true;
+    $('changeLoc').textContent = 'Change'; $('posSeg').hidden = false;
+    for (const b of $('posSeg').children) b.setAttribute('aria-pressed', String(b.dataset.pos === pos));
     const items = sortedItems(key);
     $('hereHead').textContent = 'In ' + locLabel(key) + ' (' + items.length + ')';
     $('hereList').innerHTML = items.length ? items.map(([t, v]) => itemHTML(key, t, v)).join('') : '<li class="empty">Nothing logged here yet. Products you scan now will be listed here, newest first.</li>';
   } else {
-    code.textContent = 'No location yet'; code.classList.add('empty');
-    $('plateSub').textContent = 'Scan a location label, or tap Choose.'; $('changeLoc').textContent = 'Choose'; $('locControls').hidden = true;
+    code.textContent = 'No location yet'; code.classList.add('blank');
+    $('plateSub').textContent = ''; $('plateHint').hidden = false; $('changeLoc').textContent = 'Choose'; $('posSeg').hidden = true;
     $('hereHead').textContent = 'In this location';
     $('hereList').innerHTML = '<li class="empty">Pick a location to see what is logged there.</li>';
   }
@@ -601,31 +666,36 @@ function renderScan() {
 function productCard(tuc) {
   const p = product(tuc), locs = (S.byTuc.get(tuc) || []).slice().sort(cmpLoc);
   let h = '<div class="card"><div class="card-head"><div class="card-line">' + esc(p ? p.line : 'No line') + '</div><div class="card-desc">' + esc(p ? p.desc : 'Not in the product list') + '</div></div><div class="item-meta">TUC ' + esc(tuc) + (p && p.cuc ? ' · CUC ' + esc(p.cuc) : '') + (p && p.ct ? ' · ' + esc(p.ct) : '') + '</div>';
-  h += locs.length ? '<div class="locgrid">' + locs.map(l => { const s = splitLoc(l); return '<button class="locchip" data-act="openloc" data-base="' + esc(s.base) + '"><b>' + esc(s.base) + '</b><span>' + esc(LEVELS[s.level]) + '</span></button>'; }).join('') + '</div>' : '<div class="sub">Not in reserve.</div>';
-  return h + '</div>';
-}
-function locationHTML(base) {
-  const ty = S.types.get(base);
-  let h = '<div class="card"><div class="card-head" style="justify-content:space-between;align-items:center"><div class="loc-title">' + esc(base) + '</div>' +
-    '<div class="seg small" role="group" aria-label="What is on the floor here" style="min-width:150px"><button data-act="type" data-base="' + esc(base) + '" data-type="cage" aria-pressed="' + (ty === 'cage') + '">Cage</button><button data-act="type" data-base="' + esc(base) + '" data-type="pallet" aria-pressed="' + (ty === 'pallet') + '">Pallet</button></div></div>';
-  let total = 0;
-  for (const lv of ['', 'BOT', 'TOP']) {
-    const key = locKey(base, lv), items = sortedItems(key); total += items.length;
-    if (!items.length && lv) continue;
-    h += '<div class="lvl">' + esc(LEVELS[lv]) + ' (' + items.length + ')</div>' + (items.length ? '<ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul>' : '<div class="sub">Nothing logged on the floor here.</div>');
+  if (!locs.length) return h + '<div class="sub">Not in reserve.</div></div>';
+  let main = null;
+  for (const l of locs) {
+    const s = splitLoc(l);
+    if (s.main !== main) { h += (main === null ? '' : '</div>') + '<div class="lvl">' + esc(s.main) + '</div><div class="locgrid">'; main = s.main; }
+    h += '<button class="locchip" data-act="openloc" data-key="' + esc(s.baseKey) + '"><b>' + esc(s.base) + '</b><span>' + esc(posLabel(l)) + '</span></button>';
   }
-  h += '<button class="btn wide" data-act="scaninto" data-base="' + esc(base) + '">Scan into ' + esc(base) + '</button></div>';
+  return h + '</div></div>';
+}
+function locationHTML(baseKey) {
+  const s = splitLoc(baseKey), ty = typeOf(s.baseKey);
+  let h = '<div class="card"><div class="lvl" style="margin:0">' + esc(s.main) + '</div><div class="card-head" style="justify-content:space-between;align-items:center"><div class="loc-title">' + esc(s.base) + '</div>' +
+    '<div class="seg small" role="group" aria-label="What is on the floor here" style="min-width:150px"><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="cage" aria-pressed="' + (ty === 'cage') + '">Cage</button><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="pallet" aria-pressed="' + (ty === 'pallet') + '">Pallet</button></div></div>';
+  for (const lv of ['', 'BOT', 'TOP']) {
+    const key = locKey(s.base, lv, s.main), items = sortedItems(key);
+    if (!items.length && lv) continue;
+    h += '<div class="lvl">' + esc(posLabel(key) || 'Cage or pallet') + ' (' + items.length + ')</div>' + (items.length ? '<ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul>' : '<div class="sub">Nothing logged here.</div>');
+  }
+  h += '<button class="btn wide" data-act="scaninto" data-key="' + esc(s.baseKey) + '">Scan into ' + esc(s.base) + '</button></div>';
   return h;
 }
 function allLocationsHTML() {
   if (!S.stock.size) return '<div class="empty">Nothing is logged yet. Once you scan products into locations, every location appears here with a count, and you can search by line number, TUC, description or location.</div>';
-  const per = new Map(); let total = 0;
-  for (const [loc, m] of S.stock) { const s = splitLoc(loc); if (!s) continue; total += m.size; let a = per.get(s.aisle); if (!a) { a = new Map(); per.set(s.aisle, a); } a.set(s.base, (a.get(s.base) || 0) + m.size); }
-  let nb = 0; for (const a of per.values()) nb += a.size;
+  const per = new Map(); let total = 0, nb = 0;
+  for (const [loc, m] of S.stock) { const s = splitLoc(loc); if (!s) continue; total += m.size; let a = per.get(s.main); if (!a) { a = new Map(); per.set(s.main, a); } a.set(s.baseKey, (a.get(s.baseKey) || 0) + m.size); }
+  for (const a of per.values()) nb += a.size;
   let h = '<div class="summary">' + total + ' logged ' + (total === 1 ? 'line' : 'lines') + ' across ' + nb + (nb === 1 ? ' location' : ' locations') + '. Tap one to see what is in it.</div>';
-  for (const aisle of Array.from(per.keys()).sort()) {
-    const bases = Array.from(per.get(aisle)).sort((x, y) => cmpLoc(x[0], y[0]));
-    h += '<div class="aisle"><h3>Aisle ' + esc(aisle) + '</h3><div class="locgrid">' + bases.map(([b, n]) => '<button class="locchip" data-act="openloc" data-base="' + esc(b) + '"><b>' + esc(b) + '</b><span>' + n + '</span></button>').join('') + '</div></div>';
+  for (const main of Array.from(per.keys()).sort(cmpMain)) {
+    const bases = Array.from(per.get(main)).sort((x, y) => cmpLoc(x[0], y[0]));
+    h += '<div class="aisle"><h3>' + esc(main) + '</h3><div class="locgrid">' + bases.map(([k, n]) => '<button class="locchip" data-act="openloc" data-key="' + esc(k) + '"><b>' + esc(splitLoc(k).base) + '</b><span>' + n + '</span></button>').join('') + '</div></div>';
   }
   return h;
 }
@@ -653,7 +723,12 @@ function renderFind() {
   if (!q) { out.innerHTML = allLocationsHTML(); return; }
   let h = '';
   const loc = /^\d+$/.test(q.replace(/\s/g, '')) ? null : parseLoc(q);
-  if (loc) h += locationHTML(loc.base);
+  if (loc) {
+    // A location code can exist in more than one main location: show each one that has stock.
+    const used = new Set(); for (const k of S.stock.keys()) { const s = splitLoc(k); if (s && s.base === loc.base) used.add(s.main); }
+    const mains = S.qMain ? [S.qMain] : used.size ? Array.from(used).sort(cmpMain) : [S.main];
+    for (const m of mains) h += locationHTML(locKey(loc.base, '', m));
+  }
   const prods = loc ? [] : findProducts(q);
   h += prods.map(productCard).join('');
   if (!h) h = '<div class="empty">Nothing matches “' + esc(q) + '”. Try a line number, a TUC, a word from the description, or a location such as B6.</div>';
@@ -693,6 +768,9 @@ function renderSetup() {
   else if (S.lines.size) { lst.dataset.s = 'ok'; lst.textContent = S.lines.size.toLocaleString() + ' TUCs loaded' + (S.byCuc.size ? ' and ' + S.byCuc.size.toLocaleString() + ' unit barcodes (CUC)' : '') + (lm && lm.at ? ', updated ' + fmtShort(lm.at) : '') + (lm && lm.fmt === 2 && !S.byCuc.size ? '. No unit barcodes were found, so only case barcodes can be scanned. Check the TUC tab has a column headed CUC and the Sheet script is the latest version' : '') + (lm && lm.skipped ? '. ' + lm.skipped + ' rows were skipped because the TUC or line number was missing' : '') + '.'; }
   else { lst.dataset.s = 'wait'; lst.textContent = lm && lm.problem ? lm.problem : lm && lm.at ? 'The TUC tab has no usable rows yet.' : 'No product list loaded yet.'; }
   $('linesBtn').disabled = !linked() || S.linesBusy;
+  const ms = $('mainsStatus');
+  ms.dataset.s = S.oldScript ? 'bad' : 'ok';
+  ms.textContent = S.oldScript ? 'The Sheet script is an older version, so main locations are not saved yet. Paste in the new Code.gs and deploy a new version.' : S.mains.join(', ') + '.';
   $('homeText').textContent = IN_GOOGLE ? 'In Safari tap the Share button and choose Add to Home Screen. The icon opens this page. If Google asks, sign in with your work account.' : 'Connect to the Sheet first. Then in Safari tap the Share button and choose Add to Home Screen. The icon opens the scanner full screen, already connected.';
   $('homePanel').hidden = !!(window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
 }
@@ -704,7 +782,7 @@ function renderChip() {
   else if (!S.snap.at) { s = 'busy'; t = 'Connecting'; }
   c.dataset.s = s; $('saveChipText').textContent = t;
 }
-function render() { renderChip(); if (S.tab === 'scan') renderScan(); else if (S.tab === 'find') renderFind(); else renderSetup(); }
+function render() { renderChip(); $('brand').textContent = S.tab === 'scan' ? 'Scanning into:' : 'Reserve Scanner'; if (S.tab === 'scan') renderScan(); else if (S.tab === 'find') renderFind(); else renderSetup(); }
 function setTab(tab) {
   S.tab = tab;
   for (const v of ['scan', 'find', 'setup']) $('view-' + v).hidden = v !== tab;
@@ -721,24 +799,24 @@ document.addEventListener('click', e => {
   const a = b.dataset.act;
   if (a === 'tab') setTab(b.dataset.tab);
   else if (a === 'pad') openPad();
-  else if (a === 'level') { if (S.cur) { setLoc(S.cur.base, b.dataset.level, true); signal('tick'); focusScan(); } }
-  else if (a === 'type') { const base = b.dataset.base || (S.cur && S.cur.base); if (base) setType(base, b.dataset.type); if (S.tab === 'scan') focusScan(); }
+  else if (a === 'pos') { setPos(b.dataset.pos); focusScan(); }
+  else if (a === 'type') { setType(b.dataset.key, b.dataset.type); signal('tick'); }
   else if (a === 'undo') { undo(); focusScan(); }
   else if (a === 'remove') doRemove(b.dataset.loc, b.dataset.tuc);
   else if (a === 'ask-move') { const k = S.ask; closeAsk(); if (k && !k.pick) doMove(b.dataset.from, k.here, k.tuc, k.via); }
-  else if (a === 'ask-also') { const k = S.ask; closeAsk(); if (k && !k.pick) doAdd(k.here, k.tuc, 'also in ' + k.others.join(', '), k.via); }
+  else if (a === 'ask-also') { const k = S.ask; closeAsk(); if (k && !k.pick) doAdd(k.here, k.tuc, 'also in ' + k.others.map(o => noteLoc(o, splitLoc(k.here).main)).join(', '), k.via); }
   else if (a === 'pick-tuc') { const k = S.ask; closeAsk(); if (k && k.pick && k.tucs.includes(b.dataset.tuc)) logTuc(b.dataset.tuc, k.cuc); }
   else if (a === 'ask-cancel' && S.ask && S.ask.pick) { const k = S.ask; closeAsk(); S.last = { k: 'same', status: 'Not logged', title: 'Unit barcode ' + k.cuc, sub: 'No case was chosen.' }; render(); }
   else if (a === 'ask-cancel') { const k = S.ask; closeAsk(); if (k) { const d = describe(k.tuc); S.last = { k: 'same', status: 'Not logged', title: d.title, sub: 'Left where it was: ' + k.others.map(locLabel).join(', ') + '.' }; render(); } }
   else if (a === 'padkey') { if (S.pad.text.length < 10) S.pad.text += b.dataset.key; renderPad(); }
   else if (a === 'padback') { S.pad.text = S.pad.text.slice(0, -1); renderPad(); }
-  else if (a === 'padlevel') { S.pad.level = b.dataset.level; renderPad(); }
+  else if (a === 'padpos') { S.pad.pos = S.pad.pos === b.dataset.pos ? '' : b.dataset.pos; renderPad(); }
   else if (a === 'padpick') { S.pad.text = b.dataset.base; renderPad(); }
   else if (a === 'padok') padOk();
   else if (a === 'padclose') closePad();
-  else if (a === 'qclear') { $('q').value = ''; S.q = ''; renderFind(); }
-  else if (a === 'openloc') { $('q').value = b.dataset.base; S.q = b.dataset.base; renderFind(); $('main').scrollTop = 0; }
-  else if (a === 'scaninto') { rememberLoc(b.dataset.base); setTab('scan'); setLoc(b.dataset.base, ''); }
+  else if (a === 'qclear') { $('q').value = ''; S.q = ''; S.qMain = ''; renderFind(); }
+  else if (a === 'openloc') { const s = splitLoc(b.dataset.key); if (s) { $('q').value = s.base; S.q = s.base; S.qMain = s.main; renderFind(); $('main').scrollTop = 0; } }
+  else if (a === 'scaninto') { const s = splitLoc(b.dataset.key); if (s) { if (s.main !== S.main) { S.main = s.main; ls.set('rs.main', s.main); } rememberLoc(s.base); setTab('scan'); setLoc(s.base, ''); } }
   else if (a === 'snd') signal(b.dataset.snd);
   else if (a === 'sync-now') sync();
   else if (a === 'lines-update') { S.linesBusy = true; sync({ lines: true }); }
@@ -793,10 +871,10 @@ function connectFromBox() {
 }
 const dropOps = ops => { const set = new Set(ops); S.pending = S.pending.filter(o => !set.has(o)); savePending(); };
 function wire(op) {
-  if (op.t === 'item') { const p = product(op.tuc); return { t: 'item', loc: op.loc, tuc: op.tuc, v: op.v, line: p ? p.line : '', desc: p ? p.desc : '' }; }
-  if (op.t === 'type') return { t: 'type', loc: op.loc, type: op.type || '' };
-  const e = op.ev || {}, p = product(String(e.tuc));
-  return { t: 'ev', id: e.id, ts: e.ts, a: e.a, loc: e.loc, tuc: e.tuc, note: e.note || '', line: p ? p.line : '', desc: p ? p.desc : '' };
+  if (op.t === 'item') { const p = product(op.tuc), s = splitLoc(op.loc) || {}; return { t: 'item', loc: s.code, main: s.main, tuc: op.tuc, v: op.v, line: p ? p.line : '', desc: p ? p.desc : '' }; }
+  if (op.t === 'type') { const s = splitLoc(op.loc) || {}; return { t: 'type', loc: s.base, main: s.main, type: op.type || '' }; }
+  const e = op.ev || {}, p = product(String(e.tuc)), s = splitLoc(e.loc) || {};
+  return { t: 'ev', id: e.id, ts: e.ts, a: e.a, loc: s.code, main: s.main, tuc: e.tuc, note: e.note || '', line: p ? p.line : '', desc: p ? p.desc : '' };
 }
 // This one file is used in two places. Opened from the Sheet's own web app link it runs inside
 // Google, behind the Google sign-in, and talks to the Sheet script directly. Hosted as its own
@@ -829,8 +907,10 @@ async function sync(opts) {
     if (!data || typeof data !== 'object') throw { kind: /<html|<!doctype/i.test(text) ? 'html' : 'bad' };
     if (!data.ok) throw { kind: 'script', message: String(data.error || '') };
     dropOps(batch);
-    S.snap = { stock: Array.isArray(data.stock) ? data.stock : [], types: data.types && typeof data.types === 'object' ? data.types : {}, at: Date.now() };
+    S.snap = { stock: Array.isArray(data.stock) ? data.stock : [], types: data.types && typeof data.types === 'object' ? data.types : [], at: Date.now() };
     ls.set('rs.snap', S.snap);
+    S.oldScript = !Array.isArray(data.mains);
+    { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { S.mains = a; ls.set('rs.mains', a); } }
     if (data.sheet && typeof data.sheet === 'object') { S.sheetInfo = { name: String(data.sheet.name || ''), url: String(data.sheet.url || '') }; ls.set('rs.sheet', S.sheetInfo); }
     if (data.lines && Array.isArray(data.lines.rows)) {
       const meta = { at: Date.now(), fmt: 2, skipped: +data.lines.skipped || 0, problem: String(data.lines.problem || '').slice(0, 200), cuc: !!data.lines.cuc,
@@ -872,7 +952,7 @@ if (!IN_GOOGLE) window.addEventListener('hashchange', takeHandover);
   if (linked()) sync({ lines: !S.lines.size || !S.linesMeta || S.linesMeta.fmt !== 2 || Date.now() - (S.linesMeta.at || 0) > 86400000 });
 })();
 if (!IN_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
-if (window.__RS_TEST__) window.__rs = { S, onScan, parseScan, sync, IN_GOOGLE };
+if (window.__RS_TEST__) window.__rs = { S, onScan, parseScan, sync, setMain, IN_GOOGLE };
 })();
 </script>
 </body>
