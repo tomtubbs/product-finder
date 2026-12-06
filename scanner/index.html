@@ -72,18 +72,17 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 
 /* current location plate */
 .plate{background:var(--plate);color:var(--plate-ink);border-radius:var(--r);padding:12px 12px 12px 14px;
-  border-bottom:4px solid var(--plate-shade);display:grid;grid-template-columns:1fr auto;gap:10px 12px;align-items:center}
-.plate-main{position:relative;display:block;min-width:0;grid-column:1/-1}
-.plate-main select{-webkit-appearance:none;appearance:none;display:block;width:100%;margin:0;font:600 20px/1.2 var(--body);color:var(--plate-ink);
-  background:rgba(255,255,255,.4);border:2px solid var(--plate-ink);border-radius:8px;padding:10px 42px 10px 12px;text-overflow:ellipsis}
-.plate-main::after{content:"";position:absolute;right:17px;top:50%;width:10px;height:10px;border-right:3px solid var(--plate-ink);border-bottom:3px solid var(--plate-ink);
+  border-bottom:4px solid var(--plate-shade);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}
+.plate-main{position:relative;display:block;min-width:0;width:100%;grid-column:1;text-align:left;font:600 18px/1.15 var(--body);color:var(--plate-ink);
+  background:rgba(255,255,255,.4);border:2px solid var(--plate-ink);border-radius:8px;padding:9px 34px 9px 10px;overflow-wrap:anywhere;text-wrap:balance}
+.plate-main::after{content:"";position:absolute;right:13px;top:50%;width:10px;height:10px;border-right:3px solid var(--plate-ink);border-bottom:3px solid var(--plate-ink);
   transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .plate-loc{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;min-width:0}
 .plate-code{font-family:var(--display);font-weight:700;font-size:51px;line-height:.95;letter-spacing:.01em;min-width:0;overflow-wrap:anywhere}
 .plate-code.blank{font-size:26px;line-height:1.1}
 .plate-sub{font-size:18px;font-weight:600}
 .plate-hint{font-size:15px;font-weight:600;flex-basis:100%}
-.plate-btn{background:var(--plate-ink);color:var(--plate);border-radius:12px;width:96px;height:96px;font-weight:600;font-size:22px;align-self:center}
+.plate-btn{background:var(--plate-ink);color:var(--plate);border-radius:12px;width:96px;height:96px;font-weight:600;font-size:22px;align-self:center;grid-column:2;grid-row:1 / span 2}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
@@ -201,7 +200,7 @@ a.btn{text-decoration:none;display:inline-block}
   <main id="main">
     <section class="view gut" id="view-scan" aria-label="Scan">
       <div class="plate">
-        <label class="plate-main"><span class="vh">Main location</span><select id="mainSel" aria-label="Main location"></select></label>
+        <button class="plate-main" id="mainBtn" data-act="mainpick" aria-haspopup="dialog"><span class="vh">Main location: </span><span id="mainName">Ambient Warehouse</span></button>
         <div class="plate-loc">
           <div class="plate-code blank" id="plateCode">No location yet</div>
           <div class="plate-sub" id="plateSub"></div>
@@ -296,6 +295,15 @@ a.btn{text-decoration:none;display:inline-block}
 
 <div class="modal" id="askModal" hidden role="dialog" aria-modal="true" aria-labelledby="askTitle">
   <div class="sheet gut" id="askSheet"></div>
+</div>
+
+<div class="modal" id="mainModal" hidden role="dialog" aria-modal="true" aria-labelledby="mainTitle">
+  <div class="sheet gut">
+    <h2 id="mainTitle">Main location</h2>
+    <div id="mainList" style="display:grid;gap:8px"></div>
+    <p class="sub">To add another, add a row to the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.</p>
+    <button class="bigbtn" data-act="mainclose">Cancel</button>
+  </div>
 </div>
 
 <div class="modal" id="padModal" hidden role="dialog" aria-modal="true" aria-label="Choose a location">
@@ -512,7 +520,7 @@ function setPos(pos) {
 function openAsk(tuc, here, others, via) {
   S.ask = { tuc, here, others, via: via || '' };
   const d = describe(tuc);
-  let h = '<div class="ask-alert">Already in reserve at ' + esc(others.map(locLabel).join(', ')) + '</div>' +
+  let h = '<div class="ask-alert">Already logged at ' + esc(others.map(locLabel).join(', ')) + '</div>' +
     '<h2 id="askTitle">' + esc(d.title) + '</h2>' + (d.desc ? '<p>' + esc(d.desc) + '</p>' : '') +
     '<p class="sub">You are scanning into ' + esc(locLabel(here)) + '. What happened?</p>';
   for (const o of others) h += '<button class="bigbtn primary" data-act="ask-move" data-from="' + esc(o) + '">Moved from ' + esc(locLabel(o)) + '<small>Takes it out of ' + esc(locLabel(o)) + ' and logs it here.</small></button>';
@@ -530,6 +538,17 @@ function openPick(cuc, tucs) {
   h += '<button class="bigbtn" data-act="ask-cancel">Cancel<small>Logs nothing for this scan.</small></button>';
   $('askSheet').innerHTML = h; $('askModal').hidden = false;
 }
+
+/* ---------- main location list ---------- */
+// The page's own list, not the phone's dropdown: a dropdown loses focus to the scan box before it can open.
+function openMain() {
+  const names = S.mains.includes(S.main) ? S.mains : S.mains.concat([S.main]), count = new Map();
+  for (const k of S.stock.keys()) { const s = splitLoc(k); if (s) { let b = count.get(s.main); if (!b) { b = new Set(); count.set(s.main, b); } b.add(s.base); } }
+  $('mainList').innerHTML = names.map(n => { const c = count.has(n) ? count.get(n).size : 0;
+    return '<button class="bigbtn' + (n === S.main ? ' primary' : '') + '" data-act="mainset" data-main="' + esc(n) + '" aria-pressed="' + (n === S.main) + '">' + esc(n) + '<small>' + (c ? c + (c === 1 ? ' location' : ' locations') + ' with stock logged' : 'Nothing logged here yet') + '</small></button>'; }).join('');
+  $('mainModal').hidden = false;
+}
+function closeMain() { $('mainModal').hidden = true; focusScan(); }
 
 /* ---------- location pad ---------- */
 function openPad() {
@@ -565,6 +584,7 @@ function onScan(raw) {
   const p = parseScan(raw); if (!p) return;
   unlockAudio();
   if (S.ask) { toast('Choose an option for the last scan first.'); return signal('bad'); }
+  if (!$('mainModal').hidden) closeMain();
   if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); rememberLoc(p.base); setLoc(p.base, p.level); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
   if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = ''; signal('tick'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
@@ -579,8 +599,8 @@ scanEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Ta
 scanEl.addEventListener('input', () => { clearTimeout(idleT); if (scanEl.value.length >= 6) idleT = setTimeout(submitScanField, 450); });
 scanEl.addEventListener('focus', () => { $('scanbar').dataset.on = '1'; scanEl.placeholder = 'Ready to scan'; });
 scanEl.addEventListener('blur', () => { $('scanbar').dataset.on = '0'; scanEl.placeholder = 'Tap here, then scan'; setTimeout(() => { if (wantsScanFocus()) focusScan(); }, 120); });
-const wantsScanFocus = () => S.tab === 'scan' && !S.ask && $('padModal').hidden && (document.activeElement === document.body || !document.activeElement);
-function focusScan() { if (S.tab === 'scan' && !S.ask && $('padModal').hidden) { try { scanEl.focus({ preventScroll: true }); } catch { } } }
+const wantsScanFocus = () => S.tab === 'scan' && !S.ask && $('padModal').hidden && $('mainModal').hidden && (document.activeElement === document.body || !document.activeElement);
+function focusScan() { if (S.tab === 'scan' && !S.ask && $('padModal').hidden && $('mainModal').hidden) { try { scanEl.focus({ preventScroll: true }); } catch { } } }
 document.addEventListener('keydown', e => {
   const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -588,9 +608,6 @@ document.addEventListener('keydown', e => {
   if (e.key.length === 1) { keyBuf += e.key; clearTimeout(keyT); keyT = setTimeout(() => { const v = keyBuf; keyBuf = ''; if (v.length >= 6) onScan(v); }, 450); }
 });
 $('q').addEventListener('input', () => { S.q = $('q').value.trim(); S.qMain = ''; renderFind(); });
-// The phone shows its own picker for this list: a menu on iPhone, a list on Android.
-$('mainSel').addEventListener('change', e => { setMain(e.target.value); e.target.blur(); focusScan(); });
-$('mainSel').addEventListener('blur', () => setTimeout(() => { if (wantsScanFocus()) focusScan(); }, 120));
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } S.q = $('q').value.trim(); S.qMain = ''; renderFind(); $('q').select(); } });
 
 /* ---------- sound and flash ---------- */
@@ -635,14 +652,9 @@ function itemHTML(loc, tuc, ts) {
     '<button class="xbtn" data-act="remove" data-loc="' + esc(loc) + '" data-tuc="' + esc(tuc) + '" aria-label="Remove ' + esc(p ? p.line : tuc) + ' from ' + esc(locLabel(loc)) + '">Remove</button></li>';
 }
 const sortedItems = loc => Array.from(S.stock.get(loc) || []).sort((a, b) => b[1] - a[1]);
-function renderMainSel() {
-  const sel = $('mainSel'), names = S.mains.includes(S.main) ? S.mains : S.mains.concat([S.main]), sig = names.join('|');
-  if (sel.dataset.sig !== sig) { sel.innerHTML = names.map(n => '<option>' + esc(n) + '</option>').join(''); sel.dataset.sig = sig; }
-  if (sel.value !== S.main) sel.value = S.main;
-}
 function renderScan() {
   const cur = S.cur, code = $('plateCode');
-  renderMainSel();
+  $('mainName').textContent = S.main;
   if (cur) {
     const key = curKey(), pos = cur.level || typeOf(locKey(cur.base, '', S.main));
     code.textContent = cur.base; code.classList.remove('blank');
@@ -666,7 +678,7 @@ function renderScan() {
 function productCard(tuc) {
   const p = product(tuc), locs = (S.byTuc.get(tuc) || []).slice().sort(cmpLoc);
   let h = '<div class="card"><div class="card-head"><div class="card-line">' + esc(p ? p.line : 'No line') + '</div><div class="card-desc">' + esc(p ? p.desc : 'Not in the product list') + '</div></div><div class="item-meta">TUC ' + esc(tuc) + (p && p.cuc ? ' · CUC ' + esc(p.cuc) : '') + (p && p.ct ? ' · ' + esc(p.ct) : '') + '</div>';
-  if (!locs.length) return h + '<div class="sub">Not in reserve.</div></div>';
+  if (!locs.length) return h + '<div class="sub">No location logged for this case yet.</div></div>';
   let main = null;
   for (const l of locs) {
     const s = splitLoc(l);
@@ -795,10 +807,13 @@ function setTab(tab) {
 document.addEventListener('click', e => {
   unlockAudio();
   const b = e.target.closest('[data-act]');
-  if (!b) { if (S.tab === 'scan' && !e.target.closest('input,a,button')) focusScan(); return; }
+  if (!b) { if (S.tab === 'scan' && !e.target.closest('input,a,button,select,label,textarea')) focusScan(); return; }
   const a = b.dataset.act;
   if (a === 'tab') setTab(b.dataset.tab);
   else if (a === 'pad') openPad();
+  else if (a === 'mainpick') openMain();
+  else if (a === 'mainset') { closeMain(); setMain(b.dataset.main); focusScan(); }
+  else if (a === 'mainclose') closeMain();
   else if (a === 'pos') { setPos(b.dataset.pos); focusScan(); }
   else if (a === 'type') { setType(b.dataset.key, b.dataset.type); signal('tick'); }
   else if (a === 'undo') { undo(); focusScan(); }
