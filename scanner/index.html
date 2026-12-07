@@ -245,6 +245,7 @@ a.btn{text-decoration:none;display:inline-block}
         <div class="btnrow">
           <button class="btn" id="syncBtn" data-act="sync-now">Sync now</button>
           <a class="btn ghost" id="sheetLink" target="_blank" rel="noopener" hidden>Open the Sheet</a>
+          <a class="btn" id="openReal" hidden>Open the scanner at your web app link</a>
         </div>
         <div id="connectBox" style="display:grid;gap:10px">
           <p class="sub" id="connectHint"></p>
@@ -753,9 +754,9 @@ function errText(e) {
   if (e.kind === 'net' && IN_GOOGLE) return navigator.onLine === false ? 'No connection. Scans are kept on this phone and will save when you are back in range.' : 'Could not reach the Sheet. Scans are kept on this phone and it will keep trying.';
   if (e.kind === 'net') return navigator.onLine === false
     ? 'No connection. Scans are kept on this phone and will save when you are back in range.'
-    : 'Could not reach the Sheet. Scans are kept on this phone and it will keep trying. If this never clears, check the web app is deployed with access set to Anyone.';
+    : 'This page could not reach the Sheet. If your web app is limited to people in your organisation, this page never can. Use the button below instead: your web app link is the scanner itself, already connected. Scans made on this page are kept on this phone.';
   if (e.kind === 'timeout') return 'The Sheet took too long to answer. It will try again.';
-  if (e.kind === 'html') return 'The Sheet sent back a web page instead of data. In Apps Script, open Deploy, then Manage deployments, and check that Who has access is set to Anyone.';
+  if (e.kind === 'html') return 'The Sheet asked for a sign-in instead of answering, so this page cannot save to it. Use the button below instead: your web app link is the scanner itself, already connected.';
   if (e.kind === 'script') return 'The Sheet script reported a problem: ' + String(e.message || 'unknown').slice(0, 160);
   return 'The Sheet sent back something this page could not read. It will try again.';
 }
@@ -774,6 +775,9 @@ function renderSetup() {
   $('connectBox').hidden = IN_GOOGLE;
   const link = $('sheetLink'), url = S.sheetInfo && typeof S.sheetInfo.url === 'string' && S.sheetInfo.url.startsWith('https://docs.google.com/') ? S.sheetInfo.url : '';
   link.hidden = !url; if (url) link.href = url;
+  // Outside Google a web app limited to an organisation can never be reached from here: send people to it.
+  const real = $('openReal'), stuck = !IN_GOOGLE && S.cfg && EXEC_RE.test(S.cfg.url) && S.syncErr && (S.syncErr.kind === 'html' || (S.syncErr.kind === 'net' && navigator.onLine !== false));
+  real.hidden = !stuck; if (stuck) real.href = S.cfg.url; else real.removeAttribute('href');
   $('connectHint').textContent = S.cfg ? 'To use a different Sheet, paste its web app link here.' : 'To connect, paste the web app link here.';
   const lm = S.linesMeta, lst = $('linesStatus');
   if (S.linesBusy) { lst.dataset.s = 'busy'; lst.textContent = 'Fetching the product list from the Sheet…'; }
