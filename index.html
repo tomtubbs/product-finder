@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<title>Wine finder</title>
+<title>Wine Finder</title>
 <style>
   :root { --bg:#14171a; --card:#1f2428; --ink:#f2f4f5; --dim:#9aa5ad; --go:#2e9e5b; --stop:#c0392b; --hi:#ffd166; }
   * { box-sizing: border-box; }
@@ -93,7 +93,7 @@
 </style>
 </head>
 <body onload="focusBox()">
-<h1>Wine finder</h1>
+<h1>Wine Finder</h1>
 <form class="row" name="finder" onsubmit="return false">
   <input id="typed" name="lineno" type="text" inputmode="text" autocomplete="off" autocorrect="off"
          autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Loading…">
@@ -116,7 +116,7 @@
   <button type="button" id="droplist">Remove the list from this phone</button>
 </details>
 <details id="diag">
-  <summary>Details (version 12)</summary>
+  <summary>Details (version 13)</summary>
   <label><input type="checkbox" id="closemic"> Close the microphone while the answer is spoken</label>
   <label id="cliprow" hidden><input type="checkbox" id="clips"> <span>Use the recorded voice<small>Not yet tried on a real phone</small></span></label>
   <pre id="log"></pre>
@@ -182,9 +182,9 @@ function offerHandover(data, canListen) {
     $('handover').hidden = false;
     document.body.classList.add('handover');
     if (!canListen) {
-      hint('<b style="color:var(--ink)">For one-tap voice:</b> tap <b>Open the speaking page</b>. ' +
-        'It opens Wine finder outside Google, where the iPhone lets it listen, and takes today\'s list with it. ' +
-        'The list stays on this phone.<br>Or stay here: tap <b>Use the keyboard</b>, then the microphone key.');
+      hint('<b style="color:var(--ink)">For one-tap voice</b>: tap <b>Open the speaking page</b>. ' +
+        'It opens Wine Finder, taking today\'s list.<br>' +
+        'Or stay here: tap <b>Use the keyboard</b>, then the microphone key.');
     }
   }, function () {});
 }
@@ -403,8 +403,6 @@ function placeLines(list) {
   });
   return out;
 }
-/** A code read out letter then number: "D13" is said as "D 13". */
-function sayPlace(p) { return p.replace(/([A-Za-z])(\d)/g, '$1 $2'); }
 /** Everything the sheet says about one row beyond its bay, shelf and position. */
 function extras(r) {
   var e = { res: mark(r.res, true), bulk: mark(r.bulk), lockup: !!mark(r.lockup), upstairs: !!mark(r.upstairs),
@@ -417,7 +415,8 @@ function extras(r) {
 
 function showLine(line) {
   var hits = byLine[line], html = '', spoken = [];
-  // The same answer as a run of recorded clips: the digits, then bay, shelf and position.
+  setLoose(''); sayingMiss = false;
+  // The same answer as a run of recorded clips: the digits, then the bay.
   var clips = digitClips(line).concat([0.18]);
   hits.forEach(function (r, i) {
     var e = extras(r), res = e.res, bulk = e.bulk, small = [];
@@ -437,27 +436,14 @@ function showLine(line) {
         placeLines(e.resAt) : '') +
       tagHtml('bulk', 'Bulk stock', bulk) +
       (small.length ? '<div class="extra">' + small.join(' · ') + '</div>' : '');
-    // Lines outside the shelved layouts may have no bay, shelf or position: say what there is.
+    // Out loud: the layout and the bay only. The shelf, position, storage and reserves are on screen.
     var where = [];
-    if (r.bay) where.push('Bay ' + r.bay);
-    if (r.shelf) where.push('shelf ' + r.shelf);
-    if (r.seq) where.push('position ' + r.seq);
-    var parts = where.length ? [where.join(', ')] : [];
-    if (e.lockup) parts.push('Store in lockup');
-    if (e.upstairs) parts.push('Store upstairs');
-    if (e.home.length) parts.push('Home location ' + e.home.map(sayPlace).join(' and '));
-    if (res) parts.push('Reserves' + (res === true ? '' : ', ' + res) +
-      (e.resAt.length ? ', ' + e.resAt.map(sayPlace).join(' and ') : ''));
-    if (bulk) parts.push('Bulk stock' + (bulk === true ? '' : ', ' + bulk));
-    spoken.push(parts.length ? parts.join('. ') : 'No location in the sheet');
-    // The recorded voice says the bay, shelf and position, and that there are reserves or bulk
-    // stock. Lockup, upstairs and the home and reserve locations are on screen only.
+    if (txt(r.wine)) where.push(txt(r.wine));
+    if (r.bay) where.push('bay ' + r.bay);
+    spoken.push(where.length ? where.join(', ') : 'No bay in the sheet');
+    // The recorded voice has no recordings of layout names, so it says the bay only.
     var mine = [];
     if (r.bay) mine.push(clipFor('b', r.bay));
-    if (r.shelf) mine.push(clipFor('s', r.shelf));
-    if (r.seq) mine.push(clipFor('p', r.seq));
-    if (res) mine.push('res');
-    if (bulk) mine.push('bulk');
     if (!mine.length) mine.push('?');          // nothing recorded for this: the phone's voice says it
     clips = clips.concat(i ? ['also'] : [], mine);
   });
@@ -487,10 +473,24 @@ function clipFor(kind, value) {
   return m ? kind + m[1] : '?';
 }
 
-function showMiss(digits) {
+function showMiss(digits, voice) {
   $('result').innerHTML = '<div class="line">Heard ' + esc(digits) + '</div><div class="miss">Not in the sheet</div>';
   lastShown = ''; 
   say('Line ' + digits.split('').join(' ') + ' not found', ['line'].concat(digitClips(digits), ['notfound']));
+  // While this is read out, the Speak button listens for the number being said again.
+  sayingMiss = !!voice && speaking;
+}
+
+// Digits heard through the Speak button that turned out not to be a line number are kept in
+// mind for a short while. The full number is usually said again straight after, and it can
+// arrive in pieces: only the missing end, or partly while "not found" is still being read out.
+var loose = '', looseAt = 0, sayingMiss = false;
+function setLoose(d) { loose = String(d || '').slice(-24); looseAt = Date.now(); }
+function looseNow() { return Date.now() - looseAt < 20000 ? loose : ''; }
+/** A real line number among those digits that our own "not found" sentence cannot explain. */
+function saidAgain() {
+  var kept = looseNow(), line = kept && findLast(kept);
+  return line && (spoken + spoken).indexOf(line) < 0 ? line : '';
 }
 
 /** One whole phrase or typed entry: find it, show it. */
@@ -589,6 +589,15 @@ function say(text, clips) {
     speaking = false; lastShownAt = spokeAt = Date.now();
     quietUntil = spokeAt + 600;                // the last of our own voice may still be arriving
     log('speak end (' + how + ')');
+    // The number was said again while "not found" was being read out: answer it now.
+    var again = sayingMiss && listening ? saidAgain() : '';
+    sayingMiss = false;
+    if (again) {
+      log('number said again during "not found"');
+      voiceText = true; $('typed').value = seenValue = again;
+      clearTimeout(evalTimer); evaluate();
+      if (speaking) return;                    // its answer is being spoken now
+    }
     if (!listening || rec) return;
     // The microphone was closed for the answer: open it again. The first try can come too
     // soon for an iPhone, so a listen that hears nothing is swapped for a new one, twice at most.
@@ -655,7 +664,12 @@ function boxChanged() {
   clearTimeout(evalTimer); clearTimeout(missTimer); clearTimeout(idleTimer);
   evalTimer = setTimeout(evaluate, 700);
   // Stray words with no line number in them are tidied away after a quiet spell.
-  idleTimer = setTimeout(function () { if ($('typed').value) wipe(); }, 6000);
+  idleTimer = setTimeout(function () {
+    if (!$('typed').value) return;
+    var left = voiceText ? toDigits(boxText()) : '';
+    wipe();
+    if (left) setLoose(left);
+  }, 6000);
 }
 
 /** Last known line number inside these digits, or null. */
@@ -689,7 +703,8 @@ function evaluate() {
       // Digits from our own spoken sentence, overheard a moment later, are not a question.
       var ownVoice = !strict && Date.now() - spokeAt < 5000 && spoken.indexOf(digits) > -1;
       wipe();
-      if (ownVoice) log('ignored our own voice'); else showMiss(digits.slice(-8));
+      if (!strict && !ownVoice) setLoose(digits);
+      if (ownVoice) log('ignored our own voice'); else showMiss(digits.slice(-8), !strict);
     }, 1300);
   }
 }
@@ -703,7 +718,7 @@ function wipe() {
   // Digits from the Speak button: mark everything heard so far as dealt with.
   if (voiceText) { voiceText = false; ghost = ''; used = heard; }
 }
-function clearBox() { wipe(); ghost = ''; }
+function clearBox() { wipe(); ghost = ''; setLoose(''); }
 
 $('typed').addEventListener('input', boxChanged);
 // Some keyboards do not report dictated text as it arrives, so also keep an eye on the box.
@@ -818,29 +833,59 @@ function startRec(why) {
     var note = ev.results.length + ' phrase' + (ev.results.length === 1 ? '' : 's') + ', ' + heard.length + ' digits' +
       (final ? ', finished' : '') + (speaking ? ', while speaking' : '');
     if (note !== noted) { noted = note; log('heard ' + note); }
-    // Our own spoken answer is heard too. None of that is for answering.
-    if (speaking) { used = heard; return; }
-    var fresh;
+    var fresh, restarted = false;
     if (heard.indexOf(used) === 0) {
       fresh = heard.slice(used.length);        // the text so far, plus something new on the end
     } else if (heard.length >= 4 && used.slice(-heard.length) === heard) {
       used = heard; return;                    // the phone only dropped older words: nothing new
     } else {
       // Newer iPhones begin their text again after every pause, so this is all new.
-      if (used) log('text began afresh');
-      used = ''; fresh = heard;
+      restarted = true;
+      if (speaking) fresh = heard.length < used.length ? heard.slice(-8) : '';
+      else { if (used) log('text began afresh'); fresh = heard; }
+      used = '';
+    }
+    if (speaking) {
+      // Our own spoken answer is heard too, and none of that is for answering. The one exception
+      // is while "not found" is being read out: those digits are kept in mind, because a real
+      // line number among them can only be the number being said again.
+      used = heard;
+      if (sayingMiss && fresh) {
+        setLoose(looseNow() + fresh);
+        if (saidAgain()) status('Heard: ' + saidAgain());
+      }
+      return;
     }
     if (!fresh) return;
+    var kept = looseNow(), joined = false;
     // Just after we stop speaking, the end of our own sentence can still turn up.
-    if (Date.now() < quietUntil && spoken.slice(-fresh.length) === fresh) { used = heard; return; }
+    if (Date.now() < quietUntil && spoken.slice(-fresh.length) === fresh) {
+      used = heard;
+      if (kept) setLoose(kept + fresh);
+      return;
+    }
+    if (restarted) {
+      if (kept) setLoose('');                  // the phone has the whole of the new text: nothing to add
+    } else if (kept && !findLast(fresh)) {
+      // The number said again after a half-heard one. Some phones hand over only the part that is
+      // new, so the part kept in mind goes in front when the two together end in a real line number.
+      var both = kept + fresh, whole = findLast(both);
+      if (whole && both.slice(-whole.length) === whole) { fresh = both; joined = true; }
+    }
     if (!voiceText || $('typed').value !== fresh) {
       voiceText = true;
       $('typed').value = fresh;
       boxChanged();
       status('Heard: ' + fresh);
+      if (joined) {
+        // Wait a little longer than usual before answering, in case this is only the start of
+        // the number being said again from the beginning.
+        log('put together with the digits heard before');
+        clearTimeout(evalTimer); evalTimer = setTimeout(evaluate, 1500);
+      }
     }
     // A finished phrase with a real line number in it is answered straight away.
-    if (final && findLast(fresh)) { clearTimeout(evalTimer); evaluate(); }
+    if (final && !joined && findLast(fresh)) { clearTimeout(evalTimer); evaluate(); }
   };
   r.onerror = function (ev) {
     log('listen ' + n + ' error ' + ev.error + (ev.message ? ' (' + ev.message + ')' : ''));
@@ -907,6 +952,7 @@ function dropRec() {
 
 function stopListening() {
   listening = false; log('stopped');
+  setLoose('');
   probation = 0;
   clearTimeout(startTimer); clearTimeout(kickTimer); clearTimeout(recycleTimer);
   dropRec();
@@ -990,7 +1036,7 @@ $('closemic').onchange = function () {
   log('close the microphone while speaking: ' + (closeMic ? 'on' : 'off'));
 };
 // An iPhone no longer tells a page its real iOS version, so only Safari's version is shown.
-log('version 12, ' + (IOS ? 'iPhone' + (OTHER_BROWSER ? ', not Safari' : ', Safari' + (SAFARI ? ' ' + SAFARI : '')) : 'not iPhone') +
+log('version 13, ' + (IOS ? 'iPhone' + (OTHER_BROWSER ? ', not Safari' : ', Safari' + (SAFARI ? ' ' + SAFARI : '')) : 'not iPhone') +
   (IN_GOOGLE ? ', inside Google' : ', outside Google') + (SR ? '' : ', no listening in this browser') +
   (useClips ? ', recorded voice' : ', phone voice') + (closeMic ? ', microphone closes to speak' : ''));
 
@@ -1007,7 +1053,8 @@ function keepList(data, how, spots) {
   try { localStorage.setItem('wf_rows', JSON.stringify({ at: Date.now(), rows: data, locs: locList() })); } catch (e) { kept = false; }
   setRows(data);
   listInfo();
-  status(data.length + ' lines' + (locCount ? ' and ' + locCount + ' locations ' : ' ') + how + '.' + (kept ? '' : ' This phone would not keep them, so they last until the page is closed.'));
+  status(data.length + ' lines' + (locCount ? ' and ' + locCount + ' locations' : '') + (how ? ' ' + how + '.' : '') +
+    (kept ? '' : (how ? '' : '.') + ' This phone would not keep them, so they last until the page is closed.'));
 }
 function listInfo() {
   var v = savedList(), box = $('listbox');
@@ -1018,7 +1065,7 @@ function listInfo() {
     ' kept on this phone, last updated ' +
     d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' at ' +
     d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '. ' +
-    'To update it, open the Wine finder link for your Google Sheet (it starts with script.google.com) and tap Open the speaking page there.';
+    'To update it, open the Wine Finder link for your Google Sheet (it starts with script.google.com) and tap Open the speaking page there.';
 }
 function noList(why) {
   rows = []; byLine = {}; setLocs([]);
@@ -1027,7 +1074,7 @@ function noList(why) {
   $('history').innerHTML = ''; lastShown = '';
   hint((why ? '<b style="color:#ff8a80">' + esc(why) + '</b><br>' : '') +
     '<b style="color:var(--ink)">No list on this phone yet.</b><br>' +
-    'This page cannot read your Google Sheet by itself. Open the Wine finder link for your sheet ' +
+    'This page cannot read your Google Sheet by itself. Open the Wine Finder link for your sheet ' +
     '(the web app link, which starts with script.google.com) and tap the green <b>Open the speaking page</b> button there. ' +
     'That brings the list here and keeps a copy on this phone.');
   status('');
@@ -1097,7 +1144,7 @@ function bootOutside() {
   var bad = 'That link did not carry a list this page could read.';
   try {
     unpackRows(packed).then(function (d) {
-      if (d.rows.length) keepList(d.rows, 'brought over from your sheet', d.locs); else useSaved(bad);
+      if (d.rows.length) keepList(d.rows, '', d.locs); else useSaved(bad);
     }, function () { useSaved(bad); });
   } catch (e) { useSaved(bad); }
 }
