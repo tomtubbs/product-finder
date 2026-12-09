@@ -353,7 +353,7 @@ const newId = () => 'e' + Date.now().toString(36).padStart(9, '0') + Math.random
 
 const S = {
   cfg: null, snap: { stock: [], types: {}, at: 0 }, sheetInfo: null, syncErr: null, syncing: false,
-  pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, mainPicked: false, wantLoc: null, oldScript: false,
+  pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, mainPicked: false, wantLoc: null, codes: new Map(), codeOf: new Map(), oldScript: false,
   stock: new Map(), byTuc: new Map(), types: new Map(),
   lines: new Map(), byLine: new Map(), byCuc: new Map(), linesMeta: null, linesBusy: false,
   undo: [], last: null, tab: 'scan', q: '', qMain: '', ask: null, pad: { text: '', pos: '' },
@@ -362,6 +362,10 @@ const S = {
 { const s = ls.get('rs.snap', null); if (s && Array.isArray(s.stock)) S.snap = { stock: s.stock, types: s.types && typeof s.types === 'object' ? s.types : [], at: +s.at || 0 }; }
 { const m = ls.get('rs.mains', null), a = Array.isArray(m) ? m.map(cleanMain).filter(Boolean) : []; if (a.length) S.mains = a; }
 S.main = cleanMain(ls.get('rs.main', '')) || S.mains[0];
+// A bay label can carry its main location's code (LOC-LKUP-B6), so one scan sets both. The codes come from the Sheet.
+const cleanCode = v => { const c = String(v ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 16); return c.length >= 2 ? c : ''; };
+function setCodes(list) { S.codes = new Map(); S.codeOf = new Map(); for (const r of Array.isArray(list) ? list : []) { const n = cleanMain(r && r[0]), c = cleanCode(r && r[1]); if (n && c && !S.codes.has(c)) { S.codes.set(c, n); S.codeOf.set(n, c); } } }
+setCodes(ls.get('rs.codes', null));
 // The main location is chosen afresh each time the scanner is opened. The choice lasts for this tab
 // (so a reload keeps it), and until it is made there is no location to scan into.
 const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { } } };
@@ -389,9 +393,9 @@ const curKey = () => locKey(S.cur.base, S.cur.level, S.main);
 function parseLoc(raw) {
   let u = String(raw).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   u = u.replace(/^LOC-/, '');
-  const m = /^([A-Z]{1,6})-?(\d{1,4})(?:-?(BOT|BOTTOM|TOP))?$/.exec(u);
+  const m = /^(?:([A-Z]{2,16})-)?([A-Z]{1,6})-?(\d{1,4})(?:-?(BOT|BOTTOM|TOP))?$/.exec(u);
   if (!m) return null;
-  return { base: m[1] + String(+m[2]), level: m[3] ? (m[3] === 'TOP' ? 'TOP' : 'BOT') : '' };
+  return { base: m[2] + String(+m[3]), level: m[4] ? (m[4] === 'TOP' ? 'TOP' : 'BOT') : '', code: m[1] || '' };
 }
 const normTuc = d => d.replace(/^0+/, '') || '0';
 function parseScan(raw) {
@@ -405,7 +409,7 @@ function parseScan(raw) {
   }
   if (/^01\d{14}/.test(d)) return { kind: 'tuc', tuc: normTuc(d.slice(2, 16)) };
   const loc = parseLoc(s);
-  return loc ? { kind: 'loc', base: loc.base, level: loc.level } : { kind: 'bad', raw: s };
+  return loc ? { kind: 'loc', base: loc.base, level: loc.level, code: loc.code } : { kind: 'bad', raw: s };
 }
 const mainRank = m => { const i = S.mains.indexOf(m); return i < 0 ? 999 : i; };
 const cmpMain = (a, b) => mainRank(a) - mainRank(b) || a.localeCompare(b);
@@ -588,15 +592,29 @@ const recentBases = () => recentAll().filter(k => splitLoc(k).main === S.main).m
 function rememberLoc(base) { const k = locKey(base, '', S.main), r = recentAll().filter(b => b !== k); r.unshift(k); ls.set('rs.recent', r.slice(0, 40)); }
 
 /* ---------- scan input ---------- */
+// A scanned bay label. One that carries a main location code sets the main location too.
+function scanLoc(p) {
+  if (p.code) {
+    const name = S.codes.get(p.code);
+    if (!name) { S.last = { k: 'bad', status: 'Label not recognised', title: p.code + ' ' + p.base, sub: S.codes.size ? 'No main location has the code ' + p.code + '. Add it in the Code column of the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.' : 'This label names its main location, but this phone has no codes yet. Tap Sync now on the Setup tab.' }; signal('bad'); return render(); }
+    const moved = !S.mainPicked || name !== S.main;
+    if (moved) pickMain(name);
+    rememberLoc(p.base); setLoc(p.base, p.level);
+    if (moved) { S.last.status = 'Main location and bay set'; S.last.sub = name + '. ' + S.last.sub; render(); }
+    return;
+  }
+  if (!S.mainPicked) { signal('tick'); return openMain({ base: p.base, level: p.level }); }
+  rememberLoc(p.base); setLoc(p.base, p.level);
+}
 function onScan(raw) {
   const p = parseScan(raw); if (!p) return;
   unlockAudio();
   if (S.ask) { toast('Choose an option for the last scan first.'); return signal('bad'); }
   if (!$('mainModal').hidden) closeMain();
-  if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); rememberLoc(p.base); setLoc(p.base, p.level); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
-  if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = ''; signal('tick'); return renderFind(); }
+  if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); scanLoc(p); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
+  if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = (p.kind === 'loc' && p.code && S.codes.get(p.code)) || ''; signal('tick'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
-  if (p.kind === 'loc') { if (!S.mainPicked) { signal('tick'); return openMain({ base: p.base, level: p.level }); } rememberLoc(p.base); return setLoc(p.base, p.level); }
+  if (p.kind === 'loc') return scanLoc(p);
   if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product barcode or a location label.' }; signal('bad'); return render(); }
   logScan(p.tuc);
 }
@@ -742,11 +760,13 @@ function renderFind() {
   const q = S.q, out = $('findOut');
   if (!q) { out.innerHTML = allLocationsHTML(); return; }
   let h = '';
-  const loc = /^\d+$/.test(q.replace(/\s/g, '')) ? null : parseLoc(q);
+  // A typed search only counts as a coded bay (LKUP B6) when the code is a real one, so a product search of several words still finds products.
+  let loc = /^\d+$/.test(q.replace(/\s/g, '')) ? null : parseLoc(q);
+  if (loc && loc.code && !S.codes.has(loc.code)) loc = null;
   if (loc) {
     // A location code can exist in more than one main location: show each one that has stock.
     const used = new Set(); for (const k of S.stock.keys()) { const s = splitLoc(k); if (s && s.base === loc.base) used.add(s.main); }
-    const mains = S.qMain ? [S.qMain] : used.size ? Array.from(used).sort(cmpMain) : [S.main];
+    const mains = loc.code ? [S.codes.get(loc.code)] : S.qMain ? [S.qMain] : used.size ? Array.from(used).sort(cmpMain) : [S.main];
     for (const m of mains) h += locationHTML(locKey(loc.base, '', m));
   }
   const prods = loc ? [] : findProducts(q);
@@ -793,7 +813,7 @@ function renderSetup() {
   $('linesBtn').disabled = !linked() || S.linesBusy;
   const ms = $('mainsStatus');
   ms.dataset.s = S.oldScript ? 'bad' : 'ok';
-  ms.textContent = S.oldScript ? 'The Sheet script is an older version, so main locations are not saved yet. Paste in the new Code.gs and deploy a new version.' : S.mains.join(', ') + '.';
+  ms.textContent = S.oldScript ? 'The Sheet script is an older version, so main locations are not saved yet. Paste in the new Code.gs and deploy a new version.' : S.mains.map(m => m + (S.codeOf.has(m) ? ' (' + S.codeOf.get(m) + ')' : '')).join(', ') + '.' + (S.codeOf.size ? ' The code in brackets is what a bay label carries for that main location.' : '');
   $('homeText').textContent = IN_GOOGLE ? 'In Safari tap the Share button and choose Add to Home Screen. The icon opens this page. If Google asks, sign in with your work account.' : 'Connect to the Sheet first. Then in Safari tap the Share button and choose Add to Home Screen. The icon opens the scanner full screen, already connected.';
   $('homePanel').hidden = !!(window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
 }
@@ -937,6 +957,7 @@ async function sync(opts) {
     ls.set('rs.snap', S.snap);
     S.oldScript = !Array.isArray(data.mains);
     { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { S.mains = a; ls.set('rs.mains', a); } }
+    if (Array.isArray(data.codes)) { setCodes(data.codes); ls.set('rs.codes', data.codes.slice(0, 60)); }
     if (data.sheet && typeof data.sheet === 'object') { S.sheetInfo = { name: String(data.sheet.name || ''), url: String(data.sheet.url || '') }; ls.set('rs.sheet', S.sheetInfo); }
     if (data.lines && Array.isArray(data.lines.rows)) {
       const meta = { at: Date.now(), fmt: 2, skipped: +data.lines.skipped || 0, problem: String(data.lines.problem || '').slice(0, 200), cuc: !!data.lines.cuc,
