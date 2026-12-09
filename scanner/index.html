@@ -72,8 +72,8 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 
 /* current location plate */
 .plate{background:var(--plate);color:var(--plate-ink);border-radius:var(--r);padding:12px 12px 12px 14px;
-  border-bottom:4px solid var(--plate-shade);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}
-.plate-main{position:relative;display:block;min-width:0;width:100%;grid-column:1;text-align:left;font:600 18px/1.15 var(--body);color:var(--plate-ink);
+  border-bottom:4px solid var(--plate-shade);display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:center}
+.plate-main{position:relative;display:block;min-width:0;width:100%;min-height:48px;text-align:left;font:600 18px/1.15 var(--body);color:var(--plate-ink);
   background:rgba(255,255,255,.4);border:2px solid var(--plate-ink);border-radius:8px;padding:9px 34px 9px 10px;overflow-wrap:anywhere;text-wrap:balance}
 .plate-main::after{content:"";position:absolute;right:13px;top:50%;width:10px;height:10px;border-right:3px solid var(--plate-ink);border-bottom:3px solid var(--plate-ink);
   transform:translateY(-70%) rotate(45deg);pointer-events:none}
@@ -82,7 +82,7 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .plate-code.blank{font-size:26px;line-height:1.1}
 .plate-sub{font-size:18px;font-weight:600}
 .plate-hint{font-size:15px;font-weight:600;flex-basis:100%}
-.plate-btn{background:var(--plate-ink);color:var(--plate);border-radius:12px;width:96px;height:96px;font-weight:600;font-size:22px;align-self:center;grid-column:2;grid-row:1 / span 2}
+.plate-btn{background:var(--plate-ink);color:var(--plate);border-radius:8px;width:100%;min-height:48px;font-weight:600;font-size:22px;line-height:1.15;padding:9px 10px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
@@ -201,12 +201,12 @@ a.btn{text-decoration:none;display:inline-block}
     <section class="view gut" id="view-scan" aria-label="Scan">
       <div class="plate">
         <div class="plate-loc">
-          <div class="plate-code blank" id="plateCode">No location yet</div>
+          <div class="plate-code blank" id="plateCode">Choose location</div>
           <div class="plate-sub" id="plateSub"></div>
-          <div class="plate-hint" id="plateHint">Scan Bay label, or Choose location</div>
+          <div class="plate-hint" id="plateHint">Scan Bay Barcode, or choose Main location</div>
         </div>
-        <button class="plate-main" id="mainBtn" data-act="mainpick" aria-haspopup="dialog"><span class="vh">Main location: </span><span id="mainName">Ambient Warehouse</span></button>
-        <button class="plate-btn" id="changeLoc" data-act="pad">Choose</button>
+        <button class="plate-main" id="mainBtn" data-act="mainpick" aria-haspopup="dialog"><span class="vh" id="mainPre" hidden>Main location: </span><span id="mainName">Choose main location</span></button>
+        <button class="plate-btn" id="changeLoc" data-act="pad" hidden>Choose</button>
       </div>
       <div class="seg" role="group" aria-label="Where at this location" id="posSeg" hidden>
         <button data-act="pos" data-pos="cage" aria-pressed="false">Cage</button>
@@ -300,7 +300,7 @@ a.btn{text-decoration:none;display:inline-block}
 
 <div class="modal" id="mainModal" hidden role="dialog" aria-modal="true" aria-labelledby="mainTitle">
   <div class="sheet gut">
-    <h2 id="mainTitle">Main location</h2>
+    <h2 id="mainTitle">Choose main location</h2>
     <div id="mainList" style="display:grid;gap:8px"></div>
     <p class="sub">To add another, add a row to the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.</p>
     <button class="bigbtn" data-act="mainclose">Cancel</button>
@@ -353,7 +353,7 @@ const newId = () => 'e' + Date.now().toString(36).padStart(9, '0') + Math.random
 
 const S = {
   cfg: null, snap: { stock: [], types: {}, at: 0 }, sheetInfo: null, syncErr: null, syncing: false,
-  pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, oldScript: false,
+  pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, mainPicked: false, wantLoc: null, oldScript: false,
   stock: new Map(), byTuc: new Map(), types: new Map(),
   lines: new Map(), byLine: new Map(), byCuc: new Map(), linesMeta: null, linesBusy: false,
   undo: [], last: null, tab: 'scan', q: '', qMain: '', ask: null, pad: { text: '', pos: '' },
@@ -362,10 +362,15 @@ const S = {
 { const s = ls.get('rs.snap', null); if (s && Array.isArray(s.stock)) S.snap = { stock: s.stock, types: s.types && typeof s.types === 'object' ? s.types : [], at: +s.at || 0 }; }
 { const m = ls.get('rs.mains', null), a = Array.isArray(m) ? m.map(cleanMain).filter(Boolean) : []; if (a.length) S.mains = a; }
 S.main = cleanMain(ls.get('rs.main', '')) || S.mains[0];
+// The main location is chosen afresh each time the scanner is opened. The choice lasts for this tab
+// (so a reload keeps it), and until it is made there is no location to scan into.
+const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { } } };
+S.mainPicked = ss.get('rs.mainPicked') === '1';
+function pickMain(name) { S.main = name; S.mainPicked = true; ls.set('rs.main', name); ss.set('rs.mainPicked', '1'); }
 const defMain = () => S.mains[0] || DEFAULT_MAIN;
 { const i = ls.get('rs.sheet', null); if (i && typeof i === 'object') S.sheetInfo = i; }
 { const p = ls.get('rs.pending', []); S.pending = Array.isArray(p) ? p.filter(o => o && typeof o === 'object') : []; }
-{ const c = ls.get('rs.cur', null); if (c && typeof c.base === 'string' && /^[A-Z]+\d+$/.test(c.base)) S.cur = { base: c.base, level: c.level === 'BOT' || c.level === 'TOP' ? c.level : '' }; }
+if (S.mainPicked) { const c = ls.get('rs.cur', null); if (c && typeof c.base === 'string' && /^[A-Z]+\d+$/.test(c.base)) S.cur = { base: c.base, level: c.level === 'BOT' || c.level === 'TOP' ? c.level : '' }; }
 const savePending = () => { if (!ls.set('rs.pending', S.pending)) S.storeFail = true; };
 
 /* ---------- locations and barcodes ---------- */
@@ -449,10 +454,10 @@ function setLoc(base, level, quiet) {
 }
 // Changing the main location clears the location, so nothing is logged to the old place by mistake.
 function setMain(name) {
-  name = cleanMain(name); if (!name || name === S.main) return;
-  S.main = name; ls.set('rs.main', name);
+  name = cleanMain(name); if (!name || (name === S.main && S.mainPicked)) return;
+  pickMain(name);
   S.cur = null; ls.set('rs.cur', null);
-  S.last = { k: 'loc', status: 'Main location set', title: name, sub: 'Now scan a location label, or tap Choose.' };
+  S.last = { k: 'loc', status: 'Main location set', title: name, sub: 'Now scan a Bay Barcode, or tap Choose.' };
   signal('loc'); render();
 }
 function describe(tuc) { const p = product(tuc); return { title: p ? p.line : 'TUC ' + tuc, desc: p ? p.desc : '' }; }
@@ -468,7 +473,7 @@ function logScan(code) {
   openPick(code, cases); signal('alert');
 }
 function logTuc(tuc, via) {
-  if (!S.cur) { S.last = { k: 'bad', status: 'Not logged', title: 'Scan a location first', sub: 'Scan a location label, or tap Choose on the yellow plate.' }; signal('bad'); return render(); }
+  if (!S.cur) { S.last = S.mainPicked ? { k: 'bad', status: 'Not logged', title: 'Scan a location first', sub: 'Scan a Bay Barcode, or tap Choose on the yellow plate.' } : { k: 'bad', status: 'Not logged', title: 'Choose a main location first', sub: 'Tap Choose main location on the yellow plate.' }; signal('bad'); return render(); }
   const here = curKey(), locs = S.byTuc.get(tuc) || [], d = describe(tuc);
   if (locs.includes(here)) { S.last = { k: 'same', status: 'Already logged here', title: d.title, sub: d.desc, tuc, via }; signal('same'); return render(); }
   if (locs.length) { openAsk(tuc, here, locs.slice().sort(cmpLoc), via); return signal('alert'); }
@@ -542,14 +547,16 @@ function openPick(cuc, tucs) {
 
 /* ---------- main location list ---------- */
 // The page's own list, not the phone's dropdown: a dropdown loses focus to the scan box before it can open.
-function openMain() {
+function openMain(want) {
+  S.wantLoc = want || null;
+  $('mainTitle').textContent = want ? 'Choose main location for ' + want.base : S.mainPicked ? 'Main location' : 'Choose main location';
   const names = S.mains.includes(S.main) ? S.mains : S.mains.concat([S.main]), count = new Map();
   for (const k of S.stock.keys()) { const s = splitLoc(k); if (s) { let b = count.get(s.main); if (!b) { b = new Set(); count.set(s.main, b); } b.add(s.base); } }
   $('mainList').innerHTML = names.map(n => { const c = count.has(n) ? count.get(n).size : 0;
-    return '<button class="bigbtn' + (n === S.main ? ' primary' : '') + '" data-act="mainset" data-main="' + esc(n) + '" aria-pressed="' + (n === S.main) + '">' + esc(n) + '<small>' + (c ? c + (c === 1 ? ' location' : ' locations') + ' with stock logged' : 'Nothing logged here yet') + '</small></button>'; }).join('');
+    return '<button class="bigbtn' + (S.mainPicked && n === S.main ? ' primary' : '') + '" data-act="mainset" data-main="' + esc(n) + '" aria-pressed="' + (S.mainPicked && n === S.main) + '">' + esc(n) + '<small>' + (c ? c + (c === 1 ? ' location' : ' locations') + ' with stock logged' : 'Nothing logged here yet') + '</small></button>'; }).join('');
   $('mainModal').hidden = false;
 }
-function closeMain() { $('mainModal').hidden = true; focusScan(); }
+function closeMain() { $('mainModal').hidden = true; S.wantLoc = null; focusScan(); }
 
 /* ---------- location pad ---------- */
 function openPad() {
@@ -589,7 +596,7 @@ function onScan(raw) {
   if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); rememberLoc(p.base); setLoc(p.base, p.level); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
   if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = ''; signal('tick'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
-  if (p.kind === 'loc') { rememberLoc(p.base); return setLoc(p.base, p.level); }
+  if (p.kind === 'loc') { if (!S.mainPicked) { signal('tick'); return openMain({ base: p.base, level: p.level }); } rememberLoc(p.base); return setLoc(p.base, p.level); }
   if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product barcode or a location label.' }; signal('bad'); return render(); }
   logScan(p.tuc);
 }
@@ -655,7 +662,7 @@ function itemHTML(loc, tuc, ts) {
 const sortedItems = loc => Array.from(S.stock.get(loc) || []).sort((a, b) => b[1] - a[1]);
 function renderScan() {
   const cur = S.cur, code = $('plateCode');
-  $('mainName').textContent = S.main;
+  $('mainName').textContent = S.mainPicked ? S.main : 'Choose main location'; $('mainPre').hidden = !S.mainPicked; $('changeLoc').hidden = !S.mainPicked;
   if (cur) {
     const key = curKey(), pos = cur.level || typeOf(locKey(cur.base, '', S.main));
     code.textContent = cur.base; code.classList.remove('blank');
@@ -666,10 +673,10 @@ function renderScan() {
     $('hereHead').textContent = 'In ' + locLabel(key) + ' (' + items.length + ')';
     $('hereList').innerHTML = items.length ? items.map(([t, v]) => itemHTML(key, t, v)).join('') : '<li class="empty">Nothing logged here yet. Products you scan now will be listed here, newest first.</li>';
   } else {
-    code.textContent = 'No location yet'; code.classList.add('blank');
-    $('plateSub').textContent = ''; $('plateHint').hidden = false; $('changeLoc').textContent = 'Choose'; $('posSeg').hidden = true;
+    code.textContent = 'Choose location'; code.classList.add('blank');
+    $('plateSub').textContent = ''; $('plateHint').hidden = false; $('plateHint').textContent = S.mainPicked ? 'Scan Bay Barcode, or tap Choose' : 'Scan Bay Barcode, or choose Main location'; $('changeLoc').textContent = 'Choose'; $('posSeg').hidden = true;
     $('hereHead').textContent = 'In this location';
-    $('hereList').innerHTML = '<li class="empty">Pick a location to see what is logged there.</li>';
+    $('hereList').innerHTML = '<li class="empty">Choose a location to see what is logged there.</li>';
   }
   const L = S.last, el = $('last');
   if (L) { el.dataset.k = L.k; el.innerHTML = '<div class="last-status">' + esc(L.status) + '</div><div class="last-title">' + esc(L.title) + '</div>' + (L.sub ? '<div class="last-sub">' + esc(L.sub) + '</div>' : '') + (L.tuc ? '<div class="last-tuc">TUC ' + esc(L.tuc) + (L.via ? ' · found from unit barcode ' + esc(L.via) : '') + '</div>' : ''); }
@@ -815,8 +822,8 @@ document.addEventListener('click', e => {
   const a = b.dataset.act;
   if (a === 'tab') setTab(b.dataset.tab);
   else if (a === 'pad') openPad();
-  else if (a === 'mainpick') openMain();
-  else if (a === 'mainset') { closeMain(); setMain(b.dataset.main); focusScan(); }
+  else if (a === 'mainpick') openMain(null);
+  else if (a === 'mainset') { const want = S.wantLoc; closeMain(); setMain(b.dataset.main); if (want) { rememberLoc(want.base); setLoc(want.base, want.level); } focusScan(); }
   else if (a === 'mainclose') closeMain();
   else if (a === 'pos') { setPos(b.dataset.pos); focusScan(); }
   else if (a === 'type') { setType(b.dataset.key, b.dataset.type); signal('tick'); }
@@ -835,7 +842,7 @@ document.addEventListener('click', e => {
   else if (a === 'padclose') closePad();
   else if (a === 'qclear') { $('q').value = ''; S.q = ''; S.qMain = ''; renderFind(); }
   else if (a === 'openloc') { const s = splitLoc(b.dataset.key); if (s) { $('q').value = s.base; S.q = s.base; S.qMain = s.main; renderFind(); $('main').scrollTop = 0; } }
-  else if (a === 'scaninto') { const s = splitLoc(b.dataset.key); if (s) { if (s.main !== S.main) { S.main = s.main; ls.set('rs.main', s.main); } rememberLoc(s.base); setTab('scan'); setLoc(s.base, ''); } }
+  else if (a === 'scaninto') { const s = splitLoc(b.dataset.key); if (s) { pickMain(s.main); rememberLoc(s.base); setTab('scan'); setLoc(s.base, ''); } }
   else if (a === 'snd') signal(b.dataset.snd);
   else if (a === 'sync-now') sync();
   else if (a === 'lines-update') { S.linesBusy = true; sync({ lines: true }); }
