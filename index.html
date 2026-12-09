@@ -116,7 +116,7 @@
   <button type="button" id="droplist">Remove the list from this phone</button>
 </details>
 <details id="diag">
-  <summary>Details for Claude (version 11)</summary>
+  <summary>Details (version 12)</summary>
   <label><input type="checkbox" id="closemic"> Close the microphone while the answer is spoken</label>
   <label id="cliprow" hidden><input type="checkbox" id="clips"> <span>Use the recorded voice<small>Not yet tried on a real phone</small></span></label>
   <pre id="log"></pre>
@@ -250,7 +250,7 @@ function unpackRows(packed) {
 function txt(v) { return v === undefined || v === null ? '' : String(v).trim(); }
 function status(t) { $('status').textContent = t; }
 /** A running note of what the phone's listening and speaking did, with seconds since
- *  the page opened. It shows under "Details for Claude" and never holds line numbers. */
+ *  the page opened. It shows under "Details" and never holds line numbers. */
 var logLines = [], t0 = Date.now();
 function log(msg) {
   logLines.push(((Date.now() - t0) / 1000).toFixed(1) + '  ' + msg);
@@ -990,7 +990,7 @@ $('closemic').onchange = function () {
   log('close the microphone while speaking: ' + (closeMic ? 'on' : 'off'));
 };
 // An iPhone no longer tells a page its real iOS version, so only Safari's version is shown.
-log('version 11, ' + (IOS ? 'iPhone' + (OTHER_BROWSER ? ', not Safari' : ', Safari' + (SAFARI ? ' ' + SAFARI : '')) : 'not iPhone') +
+log('version 12, ' + (IOS ? 'iPhone' + (OTHER_BROWSER ? ', not Safari' : ', Safari' + (SAFARI ? ' ' + SAFARI : '')) : 'not iPhone') +
   (IN_GOOGLE ? ', inside Google' : ', outside Google') + (SR ? '' : ', no listening in this browser') +
   (useClips ? ', recorded voice' : ', phone voice') + (closeMic ? ', microphone closes to speak' : ''));
 
