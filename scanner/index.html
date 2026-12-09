@@ -60,7 +60,7 @@ h1,h2,h3,p{margin:0}
 .app{height:100%;height:100dvh;display:flex;flex-direction:column;max-width:640px;margin:0 auto;padding-top:env(safe-area-inset-top, 0px)}
 .gut{padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px))}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:10px}
-.brand{font-family:var(--display);font-weight:700;font-size:20px;letter-spacing:.04em;text-transform:uppercase}
+.brand{font-family:var(--display);font-weight:700;font-size:20px;line-height:1.1;letter-spacing:.04em;text-transform:uppercase;text-wrap:balance}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);
   border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600;white-space:nowrap}
 .chip i{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
@@ -96,7 +96,7 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .scanbar[data-on="1"]{border-color:var(--ok)} .scanbar[data-on="1"] .dot{background:var(--ok);animation:pulse 1.6s ease-in-out infinite}
 .scanbar[data-on="0"]{border-color:var(--warn);background:var(--warn-bg)}
 .scanbar input{flex:1;min-width:0;border:0;background:transparent;color:inherit;font:500 16px var(--mono);outline:none;padding:4px 0}
-.scanbar input::placeholder{color:var(--muted);font-family:var(--body);font-weight:600}
+.scanbar input::placeholder{color:var(--muted);font-family:var(--body);font-weight:600;font-size:15px}
 @keyframes pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion: reduce){.scanbar .dot{animation:none}}
 
@@ -162,8 +162,8 @@ a.btn{text-decoration:none;display:inline-block}
 
 /* tabs */
 .tabs{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);background:var(--surface);padding-bottom:env(safe-area-inset-bottom, 0px)}
-.tabs button{padding:13px 4px 12px;font-weight:600;font-size:15px;color:var(--muted);border-top:3px solid transparent;margin-top:-1px}
-.tabs button[aria-selected="true"]{color:var(--ink);border-top-color:var(--plate-shade)}
+.tabs button{padding:13px 1px 9px;font-weight:600;font-size:15px;color:var(--muted);border:3px solid transparent;margin-top:-1px}
+.tabs button[aria-selected="true"]{color:var(--ink);border-color:var(--plate-shade)}
 
 /* overlays */
 .flash{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:40}
@@ -193,19 +193,19 @@ a.btn{text-decoration:none;display:inline-block}
 
 <div class="app" id="app">
   <header class="top gut">
-    <div class="brand" id="brand">Scanning into:</div>
+    <div class="brand" id="brand">Scanning products into locations:</div>
     <button class="chip" id="saveChip" data-s="wait" data-act="tab" data-tab="setup" aria-label="Saving status"><i></i><span id="saveChipText">Not connected</span></button>
   </header>
 
   <main id="main">
     <section class="view gut" id="view-scan" aria-label="Scan">
       <div class="plate">
-        <button class="plate-main" id="mainBtn" data-act="mainpick" aria-haspopup="dialog"><span class="vh">Main location: </span><span id="mainName">Ambient Warehouse</span></button>
         <div class="plate-loc">
           <div class="plate-code blank" id="plateCode">No location yet</div>
           <div class="plate-sub" id="plateSub"></div>
-          <div class="plate-hint" id="plateHint">Scan a location label, or tap Choose.</div>
+          <div class="plate-hint" id="plateHint">Scan Bay label, or Choose location</div>
         </div>
+        <button class="plate-main" id="mainBtn" data-act="mainpick" aria-haspopup="dialog"><span class="vh">Main location: </span><span id="mainName">Ambient Warehouse</span></button>
         <button class="plate-btn" id="changeLoc" data-act="pad">Choose</button>
       </div>
       <div class="seg" role="group" aria-label="Where at this location" id="posSeg" hidden>
@@ -598,7 +598,7 @@ const scanEl = $('scan');
 function submitScanField() { clearTimeout(idleT); const v = scanEl.value; scanEl.value = ''; if (v.trim()) onScan(v); }
 scanEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); submitScanField(); } });
 scanEl.addEventListener('input', () => { clearTimeout(idleT); if (scanEl.value.length >= 6) idleT = setTimeout(submitScanField, 450); });
-scanEl.addEventListener('focus', () => { $('scanbar').dataset.on = '1'; scanEl.placeholder = 'Ready to scan'; });
+scanEl.addEventListener('focus', () => { $('scanbar').dataset.on = '1'; scanEl.placeholder = 'Ready to scan product into above location'; });
 scanEl.addEventListener('blur', () => { $('scanbar').dataset.on = '0'; scanEl.placeholder = 'Tap here, then scan'; setTimeout(() => { if (wantsScanFocus()) focusScan(); }, 120); });
 const wantsScanFocus = () => S.tab === 'scan' && !S.ask && $('padModal').hidden && $('mainModal').hidden && (document.activeElement === document.body || !document.activeElement);
 function focusScan() { if (S.tab === 'scan' && !S.ask && $('padModal').hidden && $('mainModal').hidden) { try { scanEl.focus({ preventScroll: true }); } catch { } } }
@@ -659,7 +659,7 @@ function renderScan() {
   if (cur) {
     const key = curKey(), pos = cur.level || typeOf(locKey(cur.base, '', S.main));
     code.textContent = cur.base; code.classList.remove('blank');
-    $('plateSub').textContent = posLabel(key) || 'Cage or pallet?'; $('plateHint').hidden = true;
+    $('plateSub').textContent = posLabel(key) || 'Which bay or cage?'; $('plateHint').hidden = true;
     $('changeLoc').textContent = 'Change'; $('posSeg').hidden = false;
     for (const b of $('posSeg').children) b.setAttribute('aria-pressed', String(b.dataset.pos === pos));
     const items = sortedItems(key);
@@ -798,7 +798,7 @@ function renderChip() {
   else if (!S.snap.at) { s = 'busy'; t = 'Connecting'; }
   c.dataset.s = s; $('saveChipText').textContent = t;
 }
-function render() { renderChip(); $('brand').textContent = S.tab === 'scan' ? 'Scanning into:' : 'Reserve Scanner'; if (S.tab === 'scan') renderScan(); else if (S.tab === 'find') renderFind(); else renderSetup(); }
+function render() { renderChip(); $('brand').textContent = S.tab === 'scan' ? 'Scanning products into locations:' : 'Reserve Scanner'; if (S.tab === 'scan') renderScan(); else if (S.tab === 'find') renderFind(); else renderSetup(); }
 function setTab(tab) {
   S.tab = tab;
   for (const v of ['scan', 'find', 'setup']) $('view-' + v).hidden = v !== tab;
