@@ -238,7 +238,9 @@ a.btn{text-decoration:none;display:inline-block}
           <div class="keys shop c2" id="shopWhere" role="group" aria-labelledby="shopWhereHead" hidden></div>
           <div class="plate-step" id="shopPosHead">What is there:</div>
           <div class="keys shop c3" id="shopPos" role="group" aria-labelledby="shopPosHead"></div>
-          <div class="plate-note" id="shopOld" hidden>Stack, Shipper and Promo End need the new Code.gs in the Sheet. Paste it in and deploy a new version.</div>
+          <div class="plate-step" id="shopPromoHead" hidden>Promo name:</div>
+          <div class="keys shop c3" id="shopPromo" role="group" aria-labelledby="shopPromoHead" hidden></div>
+          <div class="plate-note" id="shopOld" hidden></div>
         </div>
       </div>
       <div class="seg" role="group" aria-label="Where at this location" id="posSeg" hidden>
@@ -331,7 +333,7 @@ a.btn{text-decoration:none;display:inline-block}
   <div class="sheet gut">
     <h2 id="mainTitle">Choose main location</h2>
     <div id="mainList" style="display:grid;gap:8px"></div>
-    <p class="sub">To add another, add a row to the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.</p>
+    <p class="sub" id="mainNote">To add another, add a row to the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.</p>
     <button class="bigbtn" data-act="mainclose">Cancel</button>
   </div>
 </div>
@@ -355,13 +357,13 @@ a.btn{text-decoration:none;display:inline-block}
 (() => {
 'use strict';
 const IN_GOOGLE = !!(window.google && google.script && google.script.run);
-const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf', STK: 'Stack', SHP: 'Shipper', PRO: 'Promo End' };
+const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf', STK: 'Stack', SHP: 'Shipper', FPU: 'FPU', PRO: 'Promo', PLN: 'Plinth' };
 // The place being worked in (a warehouse, a lockup, a shopfloor stack). The list comes from the
 // Sheet's Main Locations tab. Its first entry is the default, and scans made before main
 // locations existed belong to it.
 const DEFAULT_MAIN = 'Ambient Warehouse';
 const cleanMain = v => String(v ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, 40);
-const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2, STK: 3, SHP: 4, PRO: 5 };
+const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2, STK: 3, SHP: 4, FPU: 5, PRO: 6, PLN: 7 };
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -383,7 +385,7 @@ const S = {
   pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, mainPicked: false, wantLoc: null, codes: new Map(), codeOf: new Map(), oldScript: false, ver: null,
   stock: new Map(), byTuc: new Map(), types: new Map(),
   lines: new Map(), byLine: new Map(), byCuc: new Map(), linesMeta: null, linesBusy: false,
-  undo: [], last: null, tab: 'scan', q: '', qMain: '', ask: null, pad: { text: '', pos: '' }, qKey: '', shop: newShop(),
+  undo: [], last: null, tab: 'scan', q: '', qMain: '', ask: null, pad: { text: '', pos: '' }, qKey: '', shop: newShop(), promos: [], promoName: new Map(),
 };
 { const c = ls.get('rs.cfg', null); if (c && typeof c.url === 'string') S.cfg = { url: c.url }; }
 { const s = ls.get('rs.snap', null); if (s && Array.isArray(s.stock)) S.snap = { stock: s.stock, types: s.types && typeof s.types === 'object' ? s.types : [], at: +s.at || 0 }; }
@@ -393,6 +395,12 @@ S.main = cleanMain(ls.get('rs.main', '')) || S.mains[0];
 const cleanCode = v => { const c = String(v ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 16); return c.length >= 2 ? c : ''; };
 function setCodes(list) { S.codes = new Map(); S.codeOf = new Map(); for (const r of Array.isArray(list) ? list : []) { const n = cleanMain(r && r[0]), c = cleanCode(r && r[1]); if (n && c && !S.codes.has(c)) { S.codes.set(c, n); S.codeOf.set(n, c); } } }
 setCodes(ls.get('rs.codes', null));
+// The names a Promo can have, from the Promo Names tab of the Sheet. A location keeps the name in capitals
+// (FE7-PRO~WINE OF THE MONTH); on screen it is spelt the way the Sheet spells it.
+const cleanPromo = v => String(v ?? '').replace(/[|@~\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30).trim();
+const promoKey = name => name.toUpperCase().slice(0, 30);
+function setPromos(list) { S.promos = []; S.promoName = new Map(); for (const v of Array.isArray(list) ? list : []) { const n = cleanPromo(v), k = promoKey(n); if (n && !S.promoName.has(k) && S.promos.length < 200) { S.promoName.set(k, n); S.promos.push(n); } } }
+setPromos(ls.get('rs.promos', null));
 // The main location is chosen afresh every time the page loads. Until it is, the picker reads
 // "Choose main location", there is no location, and nothing can be scanned in.
 // Choosing one always starts with no location, so nothing is logged to a place in the one before.
@@ -405,7 +413,13 @@ const savePending = () => { if (!ls.set('rs.pending', S.pending)) S.storeFail = 
 /* ---------- locations and barcodes ---------- */
 // A location is kept as "<code>@<main location>", for example "B6-TOP@Ambient Warehouse".
 // A key with no main location is one saved by an earlier version, and belongs to the default.
-const LOC_RE = /^([A-Z]{1,6})(\d{1,4})(?:-(BOT|TOP|STK|SHP|PRO))?$/;
+const LOC_RE = /^([A-Z]{1,6})(\d{1,4})(?:-(BOT|TOP|STK|SHP|FPU|PLN|PRO(?:~[^|@~]{1,30})?))?$/;
+// The part after the dash is the level: a shelf, or what stands there on the shop floor. A Promo can carry its name
+// after a ~ (PRO~WINE OF THE MONTH): the first three letters say what it is, the rest which one.
+const lvKind = level => String(level || '').slice(0, 3), lvPromo = level => String(level || '').slice(4);
+const promoShown = key => S.promoName.get(key) || key;
+const levelName = level => LEVELS[lvKind(level)] + (lvPromo(level) ? ': ' + promoShown(lvPromo(level)) : '');
+const cmpLevel = (a, b) => LEVEL_ORDER[lvKind(a)] - LEVEL_ORDER[lvKind(b)] || lvPromo(a).localeCompare(lvPromo(b));
 function splitLoc(key) {
   const k = String(key), i = k.indexOf('@'), code = i < 0 ? k : k.slice(0, i), main = (i < 0 ? '' : cleanMain(k.slice(i + 1))) || defMain();
   const m = LOC_RE.exec(code); if (!m) return null;
@@ -418,7 +432,7 @@ const curKey = () => locKey(S.cur.base, S.cur.level, S.main);
 function parseLoc(raw) {
   let u = String(raw).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   u = u.replace(/^LOC-/, '');
-  const m = /^(?:([A-Z]{2,16})-)?([A-Z]{1,6})-?(\d{1,4})(?:-?(BOT|BOTTOM|TOP|STK|SHP|PRO))?$/.exec(u);
+  const m = /^(?:([A-Z]{2,16})-)?([A-Z]{1,6})-?(\d{1,4})(?:-?(BOT|BOTTOM|TOP|STK|SHP|FPU|PLN|PRO))?$/.exec(u);
   if (!m) return null;
   return { base: m[2] + String(+m[3]), level: m[4] ? (m[4] === 'BOTTOM' ? 'BOT' : m[4]) : '', code: m[1] || '' };
 }
@@ -442,26 +456,41 @@ function cmpLoc(a, b) {
   const x = splitLoc(a), y = splitLoc(b);
   if (!x || !y) return String(a).localeCompare(String(b));
   const p = x.main === y.main && isShop(x.main) ? shopParts(x.base) : null, q = p ? shopParts(y.base) : null;
-  if (p && q) return SHOP_ZONES.findIndex(z => z[0] === p.zone) - SHOP_ZONES.findIndex(z => z[0] === q.zone) || SHOP_PLACES.indexOf(shopPlace(p.place)) - SHOP_PLACES.indexOf(shopPlace(q.place)) || p.num - q.num || LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level];
-  return cmpMain(x.main, y.main) || x.aisle.localeCompare(y.aisle) || x.num - y.num || LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level];
+  if (p && q) return SHOP_ZONES.findIndex(z => z[0] === p.zone) - SHOP_ZONES.findIndex(z => z[0] === q.zone) || SHOP_PLACES.indexOf(shopPlace(p.place)) - SHOP_PLACES.indexOf(shopPlace(q.place)) || p.num - q.num || cmpLevel(x.level, y.level);
+  return cmpMain(x.main, y.main) || x.aisle.localeCompare(y.aisle) || x.num - y.num || cmpLevel(x.level, y.level);
 }
 /* ---------- the shop floor ---------- */
 // On the shop floor a place is chosen by name, not typed as a bay: a part of the store (front, middle, back),
 // then an aisle, an aisle end or a named area. It is still kept as an ordinary bay code so the Sheet needs
 // nothing new: F, M or B for the part of the store, then A7 (aisle 7), E7 (the end between aisles 7 and 8)
 // or CAFE0, DELI0, MF0, FRV0, FOS0. So FA7 is the front of aisle 7, and BE7 the end of aisles 7-8 at the back.
-// What is there (a Stack, a Shipper or a Promo End) is kept the way a shelf is: FA7-STK.
+// What is there (a Stack, a Shipper, an FPU, a Promo or a Plinth) is kept the way a shelf is: FA7-STK.
 const SHOP_ZONES = [['F', 'Front'], ['M', 'Middle'], ['B', 'Back']];
 const SHOP_PLACES = [['A', 'Aisle', 16], ['E', 'Aisle end', 15], ['CAFE', 'Cafe', 0], ['DELI', 'Deli', 0], ['MF', 'M&F', 0], ['FRV', 'FRV', 0], ['FOS', 'Front of Store', 0]];
-const SHOP_LEVELS = ['STK', 'SHP', 'PRO'];
+const SHOP_LEVELS = ['STK', 'SHP', 'FPU', 'PRO', 'PLN'];
 const isShop = main => S.codeOf.get(main) === 'SHOP' || /^shop\s*floor/i.test(String(main));
 // A Sheet script older than version 7 throws away a scan whose location ends -STK, -SHP or -PRO. Which version is
 // in the Sheet is only known once it has answered since this page loaded (S.ver is null until then). Until then
-// the page asks for what is there, as version 7 does, but takes no scan at a Stack, Shipper or Promo End (sheetWait)
+// the page asks for what is there, but takes no scan at a Stack, Shipper, FPU, Promo or Plinth (sheetWait)
 // and sends nothing (see sync). So a scan is never made under one set of rules and saved under the other.
 const shopLevelsOk = () => S.ver == null || S.ver >= 7;
-const sheetWait = () => S.ver == null && !!S.cur && SHOP_LEVELS.includes(S.cur.level);
-const hasShopLevel = key => { const x = splitLoc(key); return !!x && SHOP_LEVELS.includes(x.level); };
+const sheetWait = () => S.ver == null && !!S.cur && SHOP_LEVELS.includes(lvKind(S.cur.level));
+// FPU, Plinth and a Promo with a name came with version 8 of the script. Until the Sheet has answered, the newest
+// is assumed (no scan is taken then anyway); checkShop puts things right once it is known.
+const sheetV = () => S.ver == null ? 8 : S.ver;
+const shopKinds = () => sheetV() >= 8 ? SHOP_LEVELS : ['STK', 'SHP', 'PRO'];
+// A Promo must be given its name once the Sheet lists any names.
+const needsName = () => sheetV() >= 8 && S.promos.length > 0;
+// Whether a level can be scanned into as things stand: the Sheet's script takes it, and a Promo has a name from the list.
+function levelOk(level) {
+  const k = lvKind(level); if (!SHOP_LEVELS.includes(k)) return true;
+  if (sheetV() < 7 || !shopKinds().includes(k)) return false;
+  if (k !== 'PRO') return level === k;
+  return level === 'PRO' ? !needsName() : sheetV() >= 8 && S.promoName.has(lvPromo(level));
+}
+// The nearest thing the chooser can hold: a Promo whose name cannot be used goes back to a Promo waiting for its name.
+const fixLevel = level => levelOk(level) ? level : lvKind(level) === 'PRO' && sheetV() >= 7 ? 'PRO' : '';
+const levelWords = () => { const w = shopKinds().map(k => LEVELS[k]); return w.slice(0, -1).join(', ') + ' or ' + w[w.length - 1]; };
 const shopPlace = code => SHOP_PLACES.find(x => x[0] === code);
 function shopParts(base) {
   const m = /^([FMB])(CAFE|DELI|FRV|FOS|MF|A|E)(\d{1,2})$/.exec(String(base)); if (!m) return null;
@@ -476,12 +505,13 @@ const shopPlaceName = p => shopPlace(p.place)[2] ? shopNumName(p.place, p.num) :
 // What a bay is called on screen: "Aisle 7 (front)" on the shop floor, the code itself anywhere else.
 function baseLabel(base, main) { const p = isShop(main) ? shopParts(base) : null; return p ? shopPlaceName(p) + ' (' + zoneName(p.zone).toLowerCase() + ')' : base; }
 // "B6 top shelf", with the main location added only when it is not the one being worked in.
-function locLabel(key) { const s = splitLoc(key); return s ? baseLabel(s.base, s.main) + (s.level ? ' ' + LEVELS[s.level].toLowerCase() : '') + (s.main !== S.main ? ' in ' + s.main : '') : String(key); }
+const levelLower = level => { const t = LEVELS[lvKind(level)]; return (t === t.toUpperCase() ? t : t.toLowerCase()) + (lvPromo(level) ? ' ' + promoShown(lvPromo(level)) : ''); };
+function locLabel(key) { const s = splitLoc(key); return s ? baseLabel(s.base, s.main) + (s.level ? ' ' + levelLower(s.level) : '') + (s.main !== S.main ? ' in ' + s.main : '') : String(key); }
 const noteLoc = (key, main) => { const s = splitLoc(key); return s ? s.code + (s.main !== main ? ' (' + s.main + ')' : '') : String(key); };
 const typeOf = baseKey => S.types.get(baseKey) || '';
 const typeLabel = baseKey => { const t = typeOf(baseKey); return t === 'cage' ? 'Cage' : t === 'pallet' ? 'Pallet' : ''; };
 // Where at a location: Cage or Pallet (whichever stands on the floor there), Bottom shelf or Top shelf.
-const posLabel = key => { const s = splitLoc(key); return !s ? '' : s.level ? LEVELS[s.level] : typeLabel(s.baseKey); };
+const posLabel = key => { const s = splitLoc(key); return !s ? '' : s.level ? levelName(s.level) : typeLabel(s.baseKey); };
 const product = tuc => S.lines.get(tuc) || null;
 
 /* ---------- state ---------- */
@@ -536,10 +566,12 @@ function shopNeed() {
   if (!h.zone) return 'Choose part of the store';
   if (!h.place || (h.open && h.step === 'place' && !shopBase(h))) return 'Choose aisle, aisle end or area';   // asks for what the keys on screen offer
   if (!shopBase(h)) return 'Choose which ' + (h.place === 'A' ? 'aisle' : 'aisle end');
-  return shopLevelsOk() && !h.level ? 'Choose Stack, Shipper or Promo End' : '';
+  if (!shopLevelsOk()) return '';
+  if (!h.level) return 'Choose what is there';
+  return levelOk(h.level) ? '' : h.level === 'PRO' ? 'Choose promo name' : 'Choose what is there';
 }
 const shopAll = () => 'the part of the store' + (shopLevelsOk() ? ', the place and what is there' : ' and the place');
-const shopSaid = h => [h.zone ? zoneName(h.zone) + ' of store' : '', !h.place ? '' : shopBase(h) ? shopPlaceName(h) : shopPlace(h.place)[1], h.level ? LEVELS[h.level] : ''].filter(Boolean).join(', ');
+const shopSaid = h => [h.zone ? zoneName(h.zone) + ' of store' : '', !h.place ? '' : shopBase(h) ? shopPlaceName(h) : shopPlace(h.place)[1], h.level ? levelName(h.level) : ''].filter(Boolean).join(', ');
 const shopWaitCard = () => { const said = shopSaid(S.shop); return { k: 'loc', status: 'Not ready to scan yet', title: shopNeed() || 'Choose where on the shop floor', sub: said ? 'Chosen so far: ' + said + '.' : 'On the shop floor nothing can be scanned in until ' + shopAll() + ' are chosen.' }; };
 // Makes the place on the chooser the location being scanned into, once all of it is chosen. Until then there is no
 // location at all. jump is true when the place came from a label or the Find tab, not from a tap on the chooser.
@@ -555,11 +587,20 @@ function applyShop(jump) {
 }
 function shopTap(act, v) {
   const h = S.shop; if (!onShop()) return;
+  const bay = !!S.cur && !shopParts(S.cur.base);   // a bay that came from a label, not from the chooser, takes what is there in the same way
   if (act === 'shoppos') {
-    if (!SHOP_LEVELS.includes(v) || !shopLevelsOk()) return;
+    if (!shopKinds().includes(v) || !shopLevelsOk()) return;
+    if (v === 'PRO' && needsName()) {
+      // A Promo has a name. The list of names opens, and the place is not a location again until one is picked.
+      if (!bay && lvKind(h.level) !== 'PRO') { h.level = 'PRO'; if (shopBase(h)) h.open = false; applyShop(false); }
+      return openPromo();
+    }
     h.level = v; if (shopBase(h)) h.open = false;
-    // A bay that came from a label, not from the chooser, takes what is there in the same way.
-    if (S.cur && !shopParts(S.cur.base)) return setLoc(S.cur.base, v);
+    if (bay) return setLoc(S.cur.base, v);
+  } else if (act === 'promoset') {
+    if (!needsName() || !S.promoName.has(v)) return;
+    h.level = 'PRO~' + v; if (shopBase(h)) h.open = false;
+    if (bay) return setLoc(S.cur.base, h.level);
   } else if (act === 'shopzone') {
     if (!SHOP_ZONES.some(z => z[0] === v)) return;
     h.zone = v; h.open = !shopBase(h); if (h.open) h.step = h.place ? 'num' : 'place';
@@ -578,26 +619,31 @@ function shopTap(act, v) {
 // Go to a location named by a label or picked on the Find tab. On the shop floor a named place still needs what is
 // there, so one that arrives without it waits on the plate. Says whether there is now a location to scan into.
 function goLoc(base, level) {
-  if (SHOP_LEVELS.includes(level) && !shopLevelsOk()) level = '';
+  if (!levelOk(level)) level = onShop() && shopParts(base) ? fixLevel(level) : '';   // a Promo label without its name waits on the plate for one
   if (onShop()) {
-    const sp = shopParts(base), lv = SHOP_LEVELS.includes(level) && shopLevelsOk() ? level : '';
+    const sp = shopParts(base), lv = SHOP_LEVELS.includes(lvKind(level)) ? level : '';
     S.shop = Object.assign(newShop(), sp || {}, { level: lv, open: !sp });
     if (sp) { applyShop(true); return !!S.cur; }
   }
   rememberLoc(base); setLoc(base, level); return true;
 }
-// After the Sheet answers, which main location is the shop floor, and whether the Sheet takes Stack / Shipper /
-// Promo End, may both have changed. Keeps the chooser and the location in step with that.
+// After the Sheet answers, which main location is the shop floor, what the Sheet's script takes (Stack and Shipper
+// from version 7; FPU, Plinth and named Promos from version 8) and the list of promo names may all have changed.
+// Keeps the chooser and the location in step with that.
 function checkShop() {
-  if (!shopLevelsOk()) { S.shop.level = ''; if (S.cur && SHOP_LEVELS.includes(S.cur.level)) S.cur.level = ''; }
-  if (!onShop()) { S.shop = newShop(); return; }   // the chooser is not on screen: leave nothing half-chosen behind for when it next is
+  const usable = lv => levelOk(lv) ? lv : '';
+  S.shop.level = fixLevel(S.shop.level);
+  if (!onShop()) { if (S.cur) S.cur.level = usable(S.cur.level); S.shop = newShop(); return; }   // the chooser is not on screen: leave nothing half-chosen behind for when it next is
   // nothing left to choose under the rules just learned: the place on the chooser is the location
   if (!S.cur) { if (!shopNeed()) setLoc(shopBase(S.shop), shopLevelsOk() ? S.shop.level : '', true); return; }
-  const sp = shopParts(S.cur.base); if (!sp) return;
-  const lv = SHOP_LEVELS.includes(S.cur.level) ? S.cur.level : '';
+  const sp = shopParts(S.cur.base);
+  if (!sp) { S.cur.level = usable(S.cur.level); return; }   // a labelled bay: what is there is optional
+  const lv = SHOP_LEVELS.includes(lvKind(S.cur.level)) ? fixLevel(S.cur.level) : '';
   if (shopBase(S.shop) !== S.cur.base || S.shop.level !== lv) S.shop = Object.assign(newShop(), sp, { level: lv, open: false });
+  if (!shopLevelsOk()) { S.cur.level = ''; return; }   // a script older than version 7: the place alone is the location
   // (the card of a scan just logged stays: the plate and the scan box say what to choose next)
-  if (!lv && shopLevelsOk()) { S.cur = null; if (!S.last || (S.last.k !== 'ok' && S.last.k !== 'unk')) S.last = shopWaitCard(); }
+  if (shopNeed()) { S.cur = null; if (!S.last || (S.last.k !== 'ok' && S.last.k !== 'unk')) S.last = shopWaitCard(); }
+  else S.cur.level = lv;
 }
 function describe(tuc) { const p = product(tuc); return { title: p ? p.line : 'TUC ' + tuc, desc: p ? p.desc : '' }; }
 // A scanned number is checked against the TUCs first. Only if it is not one of those is it
@@ -619,7 +665,7 @@ function logTuc(tuc, via) {
     signal('bad'); return render();
   }
   if (sheetWait()) {
-    S.last = { k: 'bad', wait: true, status: 'Not logged', title: 'Waiting for the Sheet to answer', sub: 'A scan at a Stack, Shipper or Promo End is taken once the Sheet has answered since this page opened. That normally takes a few seconds. Then scan it again.' };
+    S.last = { k: 'bad', wait: true, status: 'Not logged', title: 'Waiting for the Sheet to answer', sub: 'A scan at a Stack, Shipper, FPU, Promo or Plinth is taken once the Sheet has answered since this page opened. That normally takes a few seconds. Then scan it again.' };
     if (linked() && !S.syncing) scheduleSync(0);   // a refused scan asks the Sheet again at once
     signal('bad'); return render();
   }
@@ -708,7 +754,17 @@ function openMain(want) {
   // "Choose main location" is the first entry: it is where every visit starts, and picking it un-chooses.
   $('mainList').innerHTML = (want ? '' : '<button class="bigbtn' + (S.mainPicked ? '' : ' primary') + '" data-act="mainnone" aria-pressed="' + !S.mainPicked + '">Choose main location<small>' + (S.mainPicked ? 'Clears the choice. Nothing can be scanned in until a main location is chosen.' : 'Nothing is chosen yet. Pick one of the main locations below.') + '</small></button>') + names.map(n => { const c = count.has(n) ? count.get(n).size : 0;
     return '<button class="bigbtn' + (S.mainPicked && n === S.main ? ' primary' : '') + '" data-act="mainset" data-main="' + esc(n) + '" aria-pressed="' + (S.mainPicked && n === S.main) + '">' + esc(n) + '<small>' + (c ? c + (c === 1 ? ' location' : ' locations') + ' with stock logged' : 'Nothing logged here yet') + '</small></button>'; }).join('');
+  $('mainNote').textContent = 'To add another, add a row to the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.';
   $('mainModal').hidden = false;
+}
+// The list of promo names uses the same pop-up as the main locations.
+function openPromo() {
+  S.wantLoc = null;
+  const on = lvPromo(S.cur && !shopParts(S.cur.base) ? S.cur.level : S.shop.level);
+  $('mainTitle').textContent = 'Choose promo name';
+  $('mainList').innerHTML = S.promos.map(n => { const k = promoKey(n); return '<button class="bigbtn' + (k === on ? ' primary' : '') + '" data-act="promoset" data-v="' + esc(k) + '" aria-pressed="' + (k === on) + '">' + esc(n) + '</button>'; }).join('');
+  $('mainNote').textContent = 'To add or change a name, edit the Promo Names tab of the Sheet, then tap Sync now on the Setup tab.';
+  $('mainModal').hidden = false; $('mainModal').firstElementChild.scrollTop = 0;
 }
 function closeMain() { $('mainModal').hidden = true; S.wantLoc = null; focusScan(); }
 
@@ -747,7 +803,6 @@ function rememberLoc(base) { const k = locKey(base, '', S.main), r = recentAll()
 /* ---------- scan input ---------- */
 // A scanned bay label. One that carries a main location code sets the main location too.
 function scanLoc(p) {
-  if (SHOP_LEVELS.includes(p.level) && !shopLevelsOk()) p = Object.assign({}, p, { level: '' });
   if (p.code) {
     const name = S.codes.get(p.code);
     if (!name) { S.last = { k: 'bad', status: 'Label not recognised', title: p.code + ' ' + p.base, sub: S.codes.size ? 'No main location has the code ' + p.code + '. Add it in the Code column of the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.' : 'This label names its main location, but this phone has no codes yet. Tap Sync now on the Setup tab.' }; signal('bad'); return render(); }
@@ -878,13 +933,14 @@ function fitKeys(el, tries) {
 }
 const FIT3 = [[3, 20, 14]], FIT2 = [[2, 20, 14]], FIT_NUM = [[4, 20, 18], [3, 20, 16], [2, 20, 14]];
 // The same again without re-drawing, for when the page's font arrives or the screen turns.
-function refitKeys() { for (const id of ['shopZone', 'shopWhere', 'shopPos']) { const el = $(id); if (el._tries && !$('shopBox').hidden) fitKeys(el, el._tries); } }
+function refitKeys() { for (const id of ['shopZone', 'shopWhere', 'shopPos', 'shopPromo']) { const el = $(id); if (el._tries && !$('shopBox').hidden) fitKeys(el, el._tries); } }
 // The chooser on the plate: the part of the store, then where (one wide key once it is chosen, the full set of
 // keys while it is being chosen), then what is there.
 function renderShop() {
   const h = S.shop, ok = shopLevelsOk(), base = shopBase(h), p = h.place ? shopPlace(h.place) : null;
   $('shopHint').hidden = !!S.cur; $('shopBox').classList.toggle('set', !!S.cur && !h.open);
-  $('shopHint').textContent = base && ok && !h.level ? 'Now choose what is there: Stack, Shipper or Promo End.' : 'Choose front/middle/back of store, then aisle number or aisle pair end.';
+  const lv = S.cur ? S.cur.level : h.level, named = ok && lvKind(lv) === 'PRO' && needsName();
+  $('shopHint').textContent = base && ok && !h.level ? 'Now choose what is there: ' + levelWords() + '.' : base && named && !lvPromo(lv) ? 'Now choose the promo name.' : 'Choose front/middle/back of store, then aisle number or aisle pair end.';
   $('shopZone').innerHTML = SHOP_ZONES.map(([v, t]) => shopKey('shopzone', v, t, h.zone === v)).join(''); fitKeys($('shopZone'), FIT3);
   let head = 'Aisle, aisle end or area', fit = FIT2, keys;
   if (base && !h.open) { fit = FIT3; keys = '<button class="span2" data-act="shopopen" aria-pressed="true"><span>' + esc(shopPlaceName(h)) + '</span></button><button class="back" data-act="shopopen">Change</button>'; }
@@ -892,8 +948,13 @@ function renderShop() {
   else keys = SHOP_PLACES.map(([v, t]) => shopKey('shopplace', v, t, h.place === v, v === 'FOS' ? 'all' : '')).join('');
   $('shopWhereHead').textContent = head + ':'; $('shopWhereHead').hidden = $('shopWhere').hidden = !h.zone;
   $('shopWhere').innerHTML = keys; fitKeys($('shopWhere'), fit);
-  $('shopPosHead').hidden = $('shopPos').hidden = !ok; $('shopOld').hidden = ok;
-  $('shopPos').innerHTML = SHOP_LEVELS.map(l => shopKey('shoppos', l, LEVELS[l], (S.cur ? S.cur.level : h.level) === l)).join(''); fitKeys($('shopPos'), FIT3);
+  $('shopPosHead').hidden = $('shopPos').hidden = !ok; $('shopOld').hidden = sheetV() >= 8;
+  $('shopOld').textContent = (ok ? 'FPU, Plinth and promo names' : 'Stack, Shipper, FPU, Promo and Plinth') + ' need the new Code.gs in the Sheet. Paste it in and deploy a new version.';
+  $('shopPos').innerHTML = shopKinds().map(l => shopKey('shoppos', l, LEVELS[l], lvKind(lv) === l)).join(''); fitKeys($('shopPos'), FIT3);
+  // A Promo's name sits on a row of its own, and a tap on it opens the list of names.
+  $('shopPromoHead').hidden = $('shopPromo').hidden = !named;
+  $('shopPromo').innerHTML = named ? '<button class="span2" data-act="shoppos" data-v="PRO" aria-pressed="' + !!lvPromo(lv) + '"><span>' + esc(lvPromo(lv) ? promoShown(lvPromo(lv)) : 'Choose promo name') + '</span></button><button class="back" data-act="shoppos" data-v="PRO">' + (lvPromo(lv) ? 'Change' : 'Choose') + '</button>' : '';
+  if (named) fitKeys($('shopPromo'), FIT3);
 }
 function renderScan() {
   const cur = S.cur, code = $('plateCode'), shop = onShop();
@@ -905,7 +966,7 @@ function renderScan() {
     const key = curKey(), pos = cur.level || typeOf(locKey(cur.base, '', S.main));
     const sp = shop ? shopParts(cur.base) : null;
     code.textContent = sp ? shopPlaceName(sp) : cur.base; code.classList.remove('blank'); code.classList.toggle('name', !!sp);
-    $('plateSub').textContent = sp ? zoneName(sp.zone) + ' of store' + (cur.level ? ' \u00b7 ' + LEVELS[cur.level] : '') : shop ? (cur.level ? LEVELS[cur.level] : '') : posLabel(key) || 'Which bay or cage?'; $('plateHint').hidden = true;
+    $('plateSub').textContent = sp ? zoneName(sp.zone) + ' of store' + (cur.level ? ' \u00b7 ' + levelName(cur.level) : '') : shop ? (cur.level ? levelName(cur.level) : '') : posLabel(key) || 'Which bay or cage?'; $('plateHint').hidden = true;
     $('changeLoc').textContent = 'Change'; $('posSeg').hidden = shop;
     $('posSeg').innerHTML = shop ? '' : posButtons(POS_BAY, 'pos', pos);
     const items = sortedItems(key);
@@ -942,11 +1003,13 @@ function locationHTML(baseKey) {
     (shop ? '' : '<div class="seg small" role="group" aria-label="What is on the floor here" style="min-width:150px"><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="cage" aria-pressed="' + (ty === 'cage') + '">Cage</button><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="pallet" aria-pressed="' + (ty === 'pallet') + '">Pallet</button></div>') + '</div>';
   // Every part of the bay that holds something. A bay away from the shop floor always shows its floor level too.
   let shown = 0;
-  for (const lv of shop ? ['STK', 'SHP', 'PRO', '', 'BOT', 'TOP'] : ['', 'BOT', 'TOP', 'STK', 'SHP', 'PRO']) {
+  const at = new Set(['']); for (const k of S.stock.keys()) { const x = splitLoc(k); if (x && x.baseKey === s.baseKey) at.add(x.level); }
+  const first = lv => SHOP_LEVELS.includes(lvKind(lv)) === shop ? 0 : 1;   // on the shop floor what stands there comes first, anywhere else the floor and the shelves
+  for (const lv of Array.from(at).sort((a, b) => first(a) - first(b) || cmpLevel(a, b))) {
     const key = locKey(s.base, lv, s.main), items = sortedItems(key);
     if (!items.length && (lv || shop)) continue;
     shown++;
-    h += '<div class="lvl">' + esc(posLabel(key) || (shop ? 'Stack, shipper or promo end not chosen' : 'Cage or pallet')) + ' (' + items.length + ')</div>' + (items.length ? '<ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul>' : '<div class="sub">Nothing logged here.</div>');
+    h += '<div class="lvl">' + esc(posLabel(key) || (shop ? 'What is there not chosen' : 'Cage or pallet')) + ' (' + items.length + ')</div>' + (items.length ? '<ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul>' : '<div class="sub">Nothing logged here.</div>');
   }
   if (!shown) h += '<div class="sub">Nothing logged here.</div>';
   // On the shop floor a location is chosen on the plate, or scanned from a label. A typed code that is not a place
@@ -954,12 +1017,17 @@ function locationHTML(baseKey) {
   h += (shop && !shopParts(s.base) && !shown ? '' : '<button class="btn wide" data-act="scaninto" data-key="' + esc(s.baseKey) + '">Scan into ' + esc(name) + '</button>') + '</div>';
   return h;
 }
+// Ready-made searches of the shop floor, for people who only ever look things up.
+function shopChips() {
+  if (!S.mains.some(isShop)) return '';
+  return '<div class="aisle"><h3>Search the shop floor</h3><div class="locgrid">' + SHOP_ZONES.map(z => z[1]).concat(shopLevelsOk() ? shopKinds().map(k => LEVELS[k]) : []).map(w => '<button class="locchip" data-act="qset" data-q="' + esc(w) + '"><b>' + esc(w) + '</b></button>').join('') + '</div></div>';
+}
 function allLocationsHTML() {
-  if (!S.stock.size) return '<div class="empty">Nothing is logged yet. Once you scan products into locations, every location appears here with a count, and you can search by line number, TUC, description or location.</div>';
+  if (!S.stock.size) return '<div class="empty">Nothing is logged yet. Once you scan products into locations, every location appears here with a count, and you can search by line number, TUC, description or location.</div>' + shopChips();
   const per = new Map(); let total = 0, nb = 0;
   for (const [loc, m] of S.stock) { const s = splitLoc(loc); if (!s) continue; total += m.size; let a = per.get(s.main); if (!a) { a = new Map(); per.set(s.main, a); } a.set(s.baseKey, (a.get(s.baseKey) || 0) + m.size); }
   for (const a of per.values()) nb += a.size;
-  let h = '<div class="summary">' + total + ' logged ' + (total === 1 ? 'line' : 'lines') + ' across ' + nb + (nb === 1 ? ' location' : ' locations') + '. Tap one to see what is in it.</div>';
+  let h = '<div class="summary">' + total + ' logged ' + (total === 1 ? 'line' : 'lines') + ' across ' + nb + (nb === 1 ? ' location' : ' locations') + '. Tap one to see what is in it.</div>' + shopChips();
   for (const main of Array.from(per.keys()).sort(cmpMain)) {
     const bases = Array.from(per.get(main)).sort((x, y) => cmpLoc(x[0], y[0]));
     h += '<div class="aisle"><h3>' + esc(main) + '</h3><div class="locgrid">' + bases.map(([k, n]) => '<button class="locchip" data-act="openloc" data-key="' + esc(k) + '"><b>' + esc(baseLabel(splitLoc(k).base, main)) + '</b><span>' + n + '</span></button>').join('') + '</div></div>';
@@ -985,17 +1053,96 @@ function findProducts(q) {
   }
   return out;
 }
+// What a typed search says about the shop floor: "front", "aisle 7", "end 7-8", "deli", "shipper", "back promo", or
+// part of a promo name. Null when the words are not all about the shop floor, so that it is a search for products.
+function shopQuery(q) {
+  if (!/[a-z]/i.test(q) || !S.mains.some(isShop)) return null;
+  let t = ' ' + q.toLowerCase().replace(/[,;:.]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const f = { zone: '', place: '', num: 0, kind: '', promo: '' }; let any = false, to = 0;
+  const take = (re, fn) => { const m = re.exec(t); if (!m) return; t = t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length); any = true; if (fn) fn(m); };
+  take(/ shop ?floor /);
+  take(/ front of (?:the )?store | fos /, () => { f.place = 'FOS'; });
+  take(/ promo(?:tion)?s?(?: ends?)? /, () => { f.kind = 'PRO'; });
+  if (!f.place) take(/ (?:aisle )?ends? ?(\d{1,2})(?: ?- ?(\d{1,2}))? /, m => { f.place = 'E'; f.num = +m[1]; to = m[2] ? +m[2] : 0; });
+  if (!f.place) take(/ aisles? ?(\d{1,2}) /, m => { f.place = 'A'; f.num = +m[1]; });
+  if (!f.place) take(/ aisle ends? | ends? /, () => { f.place = 'E'; });
+  if (!f.place) take(/ aisles? /, () => { f.place = 'A'; });
+  if (!f.place) take(/ caf[e\u00e9] /, () => { f.place = 'CAFE'; });
+  if (!f.place) take(/ deli /, () => { f.place = 'DELI'; });
+  if (!f.place) take(/ m ?& ?f | m and f | mf /, () => { f.place = 'MF'; });
+  if (!f.place) take(/ frv /, () => { f.place = 'FRV'; });
+  take(/ (front|middle|back)(?: of (?:the )?(?:store|shop ?floor))? /, m => { f.zone = m[1][0].toUpperCase(); });
+  for (const [k, re] of [['STK', / stacks? /], ['SHP', / shippers? /], ['FPU', / fpus? /], ['PLN', / plinths? /]]) if (!f.kind) take(re, () => { f.kind = k; });
+  if (f.num && (!shopParts('F' + f.place + f.num) || (to && to !== f.num + 1))) return null;
+  if (f.kind && (!shopLevelsOk() || !shopKinds().includes(f.kind))) return null;
+  const rest = t.trim();
+  if (rest) {
+    // what is left over has to be part of a promo name: one in the Sheet's list, or one that stock is logged under
+    if (rest.length < 3 || (f.kind && f.kind !== 'PRO') || !shopLevelsOk()) return null;
+    const names = new Set(S.promos.map(n => n.toLowerCase())); for (const k of S.stock.keys()) { const s = splitLoc(k); if (s && lvPromo(s.level)) names.add(promoShown(lvPromo(s.level)).toLowerCase()); }
+    // a name can hold a word that also means a place ("Back Wall"): the whole of what was typed is tried as a name first
+    const whole = q.toLowerCase().replace(/\s+/g, ' ').trim(), has = w => Array.from(names).some(n => n.includes(w));
+    if (has(whole)) return { zone: '', place: '', num: 0, kind: 'PRO', promo: whole };
+    if (!has(rest)) return null;
+    f.promo = rest; f.kind = 'PRO';
+  }
+  return any || f.promo ? f : null;
+}
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+// One part of a place on its own card: the shippers, say, each with what is in it.
+function levelCardHTML(key) {
+  const s = splitLoc(key), items = sortedItems(key);
+  return '<div class="card"><div class="lvl" style="margin:0">' + esc(s.main) + '</div><div class="card-head"><div class="loc-title">' + esc(baseLabel(s.base, s.main)) + '</div></div><div class="lvl">' + esc(levelName(s.level)) + ' (' + items.length + ')</div><ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul></div>';
+}
+// The answer to a shop floor search. Places with stock are listed; a place named outright (aisle 7, deli) is shown
+// even when it is empty; and every name in the Sheet's Promo Names tab is listed whether or not anything is logged there.
+function shopFindHTML(f) {
+  const mains = S.mains.filter(isShop), zones = SHOP_ZONES.map(z => z[0]).filter(z => !f.zone || z === f.zone);
+  const fits = s => {
+    const p = shopParts(s.base);
+    if ((f.zone || f.place) && (!p || (f.zone && p.zone !== f.zone) || (f.place && (p.place !== f.place || (f.num && p.num !== f.num))))) return false;
+    if (f.kind && lvKind(s.level) !== f.kind) return false;
+    return !f.promo || promoShown(lvPromo(s.level)).toLowerCase().includes(f.promo);
+  };
+  const keys = []; for (const k of S.stock.keys()) { const s = splitLoc(k); if (s && isShop(s.main) && fits(s)) keys.push(s.key); }
+  keys.sort(cmpLoc);
+  const where = [f.zone ? zoneName(f.zone).toLowerCase() + ' of store' : '', !f.place ? '' : f.num ? shopNumName(f.place, f.num).toLowerCase() : f.place === 'A' ? 'aisles' : f.place === 'E' ? 'aisle ends' : shopPlace(f.place)[1]].filter(Boolean).join(', ');
+  const cap = (list, what) => list.length > 60 ? '<div class="sub">Showing the first 60 ' + what + '. Add a part of the store or an aisle to narrow it down.</div>' : '';
+  if (!f.kind) {
+    const exact = f.place && (f.num || !shopPlace(f.place)[2]);
+    const bases = exact ? [].concat(...mains.map(m => zones.map(z => locKey(z + f.place + f.num, '', m)))) : Array.from(new Set(keys.map(k => splitLoc(k).baseKey)));
+    if (!bases.length) return '<div class="empty">Nothing is logged ' + (where ? 'at ' + esc(where) : 'on the shop floor') + ' yet.</div>';
+    return (exact ? '' : '<div class="summary">' + esc(where ? where[0].toUpperCase() + where.slice(1) : 'Shop floor') + ': ' + plural(bases.length, 'place') + ' with stock logged.</div>') + bases.slice(0, 60).map(locationHTML).join('') + cap(bases, 'places');
+  }
+  const word = LEVELS[f.kind], words = f.kind === 'FPU' ? 'FPUs' : word + 's';
+  if (f.kind !== 'PRO') {
+    if (!keys.length) return '<div class="empty">No ' + esc(words.toLowerCase() === 'fpus' ? words : words.toLowerCase()) + (where ? ' at ' + esc(where) : '') + ' have anything logged yet.</div>';
+    return '<div class="summary">' + esc(words) + (where ? ' at ' + esc(where) : '') + ': ' + keys.length + ' with stock logged.</div>' + keys.slice(0, 60).map(levelCardHTML).join('') + cap(keys, words.toLowerCase());
+  }
+  // Promos go by name: one card for each name, with every place it is logged at.
+  const by = new Map(); for (const k of keys) { const n = lvPromo(splitLoc(k).level); if (!by.has(n)) by.set(n, []); by.get(n).push(k); }
+  const listed = S.promos.map(promoKey).filter(k => by.has(k) || (!where && (!f.promo || promoShown(k).toLowerCase().includes(f.promo))));
+  const names = listed.concat(Array.from(by.keys()).filter(k => k && !listed.includes(k)).sort(), by.has('') ? [''] : []);
+  if (!names.length) return '<div class="empty">' + (where ? 'No promos at ' + esc(where) + ' have anything logged yet.' : 'No promos have anything logged yet. Names typed into the Promo Names tab of the Sheet are listed here.') + '</div>';
+  const used = names.filter(k => by.has(k)).length;
+  let h = '<div class="summary">Promos' + (where ? ' at ' + esc(where) : '') + ': ' + plural(names.length, 'name') + ', ' + used + ' with stock logged.</div>';
+  for (const k of names.slice(0, 60)) {
+    h += '<div class="card"><div class="lvl" style="margin:0">Promo</div><div class="card-head"><div class="loc-title">' + esc(k ? promoShown(k) : 'No name chosen') + '</div></div>';
+    for (const key of by.get(k) || []) { const s = splitLoc(key), items = sortedItems(key); h += '<div class="lvl">' + esc(baseLabel(s.base, s.main) + (mains.length > 1 ? ' in ' + s.main : '')) + ' (' + items.length + ')</div><ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul>'; }
+    h += (by.has(k) ? '' : '<div class="sub">Nothing logged here yet.</div>') + '</div>';
+  }
+  return h + cap(names, 'promo names');
+}
 function renderFind() {
   const q = S.q, out = $('findOut');
   if (!q) { out.innerHTML = allLocationsHTML(); return; }
   if (S.qKey) { out.innerHTML = locationHTML(S.qKey); return; }   // a place opened by name, which a typed search could not spell
   let h = '';
   // A typed search only counts as a coded bay (LKUP B6) when the code is a real one, so a product search of several words still finds products.
-  // "aisle 7" or "end 7-8" means those places on the shop floor: the front, the middle and the back.
-  const nm = /^(aisle|end)\s*(\d{1,2})(?:\s*-\s*(\d{1,2}))?$/i.exec(q), kind = nm && /^a/i.test(nm[1]) ? 'A' : 'E';
-  if (nm && !(nm[3] && (kind === 'A' || +nm[3] !== +nm[2] + 1)))
-    for (const m of S.mains.filter(isShop)) for (const z of SHOP_ZONES) if (shopParts(z[0] + kind + +nm[2])) h += locationHTML(locKey(z[0] + kind + +nm[2], '', m));
-  const named = !!h;
+  // Words about the shop floor ("aisle 7", "front", "shipper", a promo name) list the places they mean.
+  const sq = shopQuery(q);
+  if (sq) h += shopFindHTML(sq);
+  const named = !!sq;
   let loc = /^\d+$/.test(q.replace(/\s/g, '')) ? null : parseLoc(q);
   if (loc && loc.code && !S.codes.has(loc.code)) loc = null;
   if (loc) {
@@ -1004,7 +1151,9 @@ function renderFind() {
     const mains = named ? Array.from(used).sort(cmpMain) : loc.code ? [S.codes.get(loc.code)] : S.qMain ? [S.qMain] : used.size ? Array.from(used).sort(cmpMain) : [S.main];
     for (const m of mains) h += locationHTML(locKey(loc.base, '', m));
   }
-  const prods = loc || named ? [] : findProducts(q);
+  // Words that name part of the shop floor can be in a product's description too ("deli", "front"): those products follow.
+  const prods = loc || (named && /\d/.test(q)) ? [] : findProducts(q);
+  if (named && prods.length) h += '<div class="aisle"><h3>Products matching \u201c' + esc(q) + '\u201d</h3></div>';
   h += prods.map(productCard).join('');
   if (!h) h = '<div class="empty">Nothing matches “' + esc(q) + '”. Try a line number, a TUC, a word from the description, or a location such as B6.</div>';
   else if (prods.length >= 40) h += '<div class="sub">Showing the first 40 matches. Add more of the description to narrow it down.</div>';
@@ -1088,6 +1237,7 @@ document.addEventListener('click', e => {
   else if (a === 'mainset') { const want = S.wantLoc; closeMain(); setMain(b.dataset.main); if (want) goLoc(want.base, want.level); focusScan(); }
   else if (a === 'mainnone') { closeMain(); clearMain(); focusScan(); }
   else if (a === 'shopzone' || a === 'shopplace' || a === 'shopnum' || a === 'shopback' || a === 'shopopen' || a === 'shoppos') { shopTap(a, b.dataset.v); focusScan(); }
+  else if (a === 'promoset') { closeMain(); shopTap(a, b.dataset.v); focusScan(); }
   else if (a === 'mainclose') closeMain();
   else if (a === 'pos') { setPos(b.dataset.pos); focusScan(); }
   else if (a === 'type') { setType(b.dataset.key, b.dataset.type); signal('tick'); }
@@ -1104,6 +1254,7 @@ document.addEventListener('click', e => {
   else if (a === 'padpick') { S.pad.text = b.dataset.base; renderPad(); }
   else if (a === 'padok') padOk();
   else if (a === 'padclose') closePad();
+  else if (a === 'qset') { $('q').value = b.dataset.q; S.q = b.dataset.q; S.qMain = ''; S.qKey = ''; renderFind(); $('main').scrollTop = 0; }
   else if (a === 'qclear') { $('q').value = ''; S.q = ''; S.qMain = ''; S.qKey = ''; renderFind(); }
   else if (a === 'openloc') { const s = splitLoc(b.dataset.key); if (s) { const name = baseLabel(s.base, s.main); $('q').value = name; S.q = name; S.qMain = s.main; S.qKey = name === s.base ? '' : s.baseKey; renderFind(); $('main').scrollTop = 0; } }
   else if (a === 'scaninto') { const s = splitLoc(b.dataset.key); if (s) { pickMain(s.main); setTab('scan'); goLoc(s.base, ''); } }
@@ -1152,6 +1303,7 @@ function setCfg(url) {
     S.sheetInfo = null; ls.set('rs.sheet', null);
     setLines([], null); idb.set('lines', null);
     S.ver = null;   // another Sheet: its script's version is not known yet
+    setPromos([]); ls.set('rs.promos', []);
   }
   S.syncErr = null; derive(); render();
   sync({ lines: !S.lines.size });
@@ -1162,14 +1314,20 @@ function connectFromBox() {
   $('cfgUrl').value = ''; setCfg(url); toast('Connecting to the Sheet…');
 }
 const dropOps = ops => { const set = new Set(ops); S.pending = S.pending.filter(o => !set.has(o)); savePending(); };
-// What goes to the Sheet. For a script older than version 7 the -STK, -SHP or -PRO comes off, so the scan is kept
-// at the place itself and not thrown away.
-const wireCode = x => x.code && SHOP_LEVELS.includes(x.level) && !shopLevelsOk() ? x.base : x.code;
-function wire(op) {
-  if (op.t === 'item') { const p = product(op.tuc), s = splitLoc(op.loc) || {}; return { t: 'item', loc: wireCode(s), main: s.main, tuc: op.tuc, v: op.v, line: p ? p.line : '', desc: p ? p.desc : '' }; }
+// What goes to the Sheet. A script throws away a scan whose location it does not know. So for one older than version 8
+// an FPU or a Plinth goes to the place itself and a named Promo to a plain Promo, and for one older than version 7
+// everything that stands on the shop floor comes off. The scan is then kept at the place, and not thrown away.
+function wireCode(x, v) {
+  const k = lvKind(x.level);
+  if (!x.code || !SHOP_LEVELS.includes(k)) return x.code;
+  if (v < 7 || (v < 8 && (k === 'FPU' || k === 'PLN'))) return x.base;
+  return v < 8 && k === 'PRO' ? x.base + '-PRO' : x.code;
+}
+function wire(op, v) {
+  if (op.t === 'item') { const p = product(op.tuc), s = splitLoc(op.loc) || {}; return { t: 'item', loc: wireCode(s, v), main: s.main, tuc: op.tuc, v: op.v, line: p ? p.line : '', desc: p ? p.desc : '' }; }
   if (op.t === 'type') { const s = splitLoc(op.loc) || {}; return { t: 'type', loc: s.base, main: s.main, type: op.type || '' }; }
   const e = op.ev || {}, p = product(String(e.tuc)), s = splitLoc(e.loc) || {};
-  return { t: 'ev', id: e.id, ts: e.ts, a: e.a, loc: wireCode(s), main: s.main, tuc: e.tuc, note: e.note || '', line: p ? p.line : '', desc: p ? p.desc : '' };
+  return { t: 'ev', id: e.id, ts: e.ts, a: e.a, loc: wireCode(s, v), main: s.main, tuc: e.tuc, note: e.note || '', line: p ? p.line : '', desc: p ? p.desc : '' };
 }
 // This one file is used in two places. Opened from the Sheet's own web app link it runs inside
 // Google, behind the Google sign-in, and talks to the Sheet script directly. Hosted as its own
@@ -1195,24 +1353,27 @@ async function sync(opts) {
   // The first call after the page loads carries no scans and does not ask for the product list: it only learns,
   // quickly, which version of the script is in the Sheet. The scans waiting on this phone and the list follow
   // straight after, in a form that version can take.
-  const raw = shopLevelsOk(), batch = S.ver == null ? [] : S.pending.slice(0, 500), askLines = S.ver != null && wantLines;
+  const sentV = sheetV(), batch = S.ver == null ? [] : S.pending.slice(0, 500), askLines = S.ver != null && wantLines;
   if (askLines) S.linesBusy = true;
   render();
   let ok = false;
   try {
-    const text = await callSheet({ v: 1, ops: batch.map(wire), lines: askLines }, askLines ? 120000 : 45000); let data = null;
+    const text = await callSheet({ v: 1, ops: batch.map(o => wire(o, sentV)), lines: askLines }, askLines ? 120000 : 45000); let data = null;
     try { data = JSON.parse(text); } catch { }
     if (!data || typeof data !== 'object') throw { kind: /<html|<!doctype/i.test(text) ? 'html' : 'bad' };
     if (!data.ok) throw { kind: 'script', message: String(data.error || '') };
     const ver = +data.version || 0;
-    // If an older script answered a call that carried -STK, -SHP or -PRO, it threw those scans away: keep them, to go again without it.
-    dropOps(raw && ver < 7 ? batch.filter(o => !(o.t === 'item' && hasShopLevel(o.loc))) : batch);
+    // If the script that answered is older than the one the call was written for, it threw away the scans whose
+    // location it does not know: keep those, to go again in a form it takes.
+    const lost = o => { if (o.t !== 'item') return false; const x = splitLoc(wireCode(splitLoc(o.loc) || {}, sentV) || ''); return !!x && wireCode(x, ver) !== x.code; };
+    dropOps(batch.filter(o => !lost(o)));
     S.snap = { stock: Array.isArray(data.stock) ? data.stock : [], types: data.types && typeof data.types === 'object' ? data.types : [], at: Date.now() };
     ls.set('rs.snap', S.snap);
     S.oldScript = !Array.isArray(data.mains);
     S.ver = ver;
     { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { S.mains = a; ls.set('rs.mains', a); } }
     if (Array.isArray(data.codes)) { setCodes(data.codes); ls.set('rs.codes', data.codes.slice(0, 60)); }
+    setPromos(ver >= 8 ? data.promos : []); ls.set('rs.promos', S.promos);
     checkShop();
     if (S.last && S.last.wait && S.cur) S.last = { k: 'loc', status: 'Ready to scan', title: locLabel(curKey()), sub: 'The Sheet has answered. Scan the product again.' };
     if (data.sheet && typeof data.sheet === 'object') { S.sheetInfo = { name: String(data.sheet.name || ''), url: String(data.sheet.url || '') }; ls.set('rs.sheet', S.sheetInfo); }
