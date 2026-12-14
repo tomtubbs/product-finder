@@ -105,7 +105,7 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 @keyframes pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion: reduce){.scanbar .dot{animation:none}}
 
-.last{border-radius:var(--r);padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-left-width:8px;display:grid;gap:2px}
+.last{border-radius:var(--r);padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-left-width:8px;display:grid;gap:2px;align-content:start}
 .last[data-k="ok"]{border-left-color:var(--ok);background:var(--ok-bg)}
 .last[data-k="loc"]{border-left-color:var(--info);background:var(--info-bg)}
 .last[data-k="unk"],.last[data-k="same"]{border-left-color:var(--warn);background:var(--warn-bg)}
@@ -620,6 +620,7 @@ function logTuc(tuc, via) {
   }
   if (sheetWait()) {
     S.last = { k: 'bad', wait: true, status: 'Not logged', title: 'Waiting for the Sheet to answer', sub: 'A scan at a Stack, Shipper or Promo End is taken once the Sheet has answered since this page opened. That normally takes a few seconds. Then scan it again.' };
+    if (linked() && !S.syncing) scheduleSync(0);   // a refused scan asks the Sheet again at once
     signal('bad'); return render();
   }
   const here = curKey(), locs = S.byTuc.get(tuc) || [], d = describe(tuc);
@@ -651,10 +652,12 @@ function doRemove(loc, tuc) {
 }
 function undo() {
   const u = S.undo.pop(); if (!u) return;
-  const d = describe(u.tuc);
-  if (u.k === 'add') { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Taken back out of ' + locLabel(u.loc) + '.' }; pushOps([{ t: 'item', loc: u.loc, tuc: u.tuc, v: -nowSec() }, evOp('UNDO', u.loc, u.tuc, 'undid add')]); }
-  else if (u.k === 'move') { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Back in ' + locLabel(u.from) + ' only.' }; pushOps([{ t: 'item', loc: u.to, tuc: u.tuc, v: -nowSec() }, { t: 'item', loc: u.from, tuc: u.tuc, v: u.v }, evOp('UNDO', u.from, u.tuc, 'undid move to ' + noteLoc(u.to, splitLoc(u.from).main))]); }
-  else { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Back in ' + locLabel(u.loc) + '.' }; pushOps([{ t: 'item', loc: u.loc, tuc: u.tuc, v: u.v }, evOp('UNDO', u.loc, u.tuc, 'undid remove')]); }
+  // The card keeps the height it had, so the Undo key stays under the finger for a second tap (a shorter card
+  // used to bring the Remove key of the top row there).
+  const d = describe(u.tuc), hold = S.tab === 'scan' ? $('last').offsetHeight : 0;
+  if (u.k === 'add') { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Taken back out of ' + locLabel(u.loc) + '.', hold }; pushOps([{ t: 'item', loc: u.loc, tuc: u.tuc, v: -nowSec() }, evOp('UNDO', u.loc, u.tuc, 'undid add')]); }
+  else if (u.k === 'move') { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Back in ' + locLabel(u.from) + ' only.', hold }; pushOps([{ t: 'item', loc: u.to, tuc: u.tuc, v: -nowSec() }, { t: 'item', loc: u.from, tuc: u.tuc, v: u.v }, evOp('UNDO', u.from, u.tuc, 'undid move to ' + noteLoc(u.to, splitLoc(u.from).main))]); }
+  else { S.last = { k: 'loc', status: 'Undone', title: d.title, sub: 'Back in ' + locLabel(u.loc) + '.', hold }; pushOps([{ t: 'item', loc: u.loc, tuc: u.tuc, v: u.v }, evOp('UNDO', u.loc, u.tuc, 'undid remove')]); }
   signal('tick');
 }
 function setType(baseKey, type) {
@@ -916,6 +919,7 @@ function renderScan() {
   }
   renderScanbar(scanOn);
   const L = S.last, el = $('last');
+  el.style.minHeight = L && L.hold ? L.hold + 'px' : '';
   if (L) { el.dataset.k = L.k; el.innerHTML = '<div class="last-status">' + esc(L.status) + '</div><div class="last-title">' + esc(L.title) + '</div>' + (L.sub ? '<div class="last-sub">' + esc(L.sub) + '</div>' : '') + (L.tuc ? '<div class="last-tuc">TUC ' + esc(L.tuc) + (L.via ? ' · found from unit barcode ' + esc(L.via) : '') + '</div>' : ''); }
   const u = S.undo[S.undo.length - 1];
   $('undoBtn').disabled = !u; $('undoBtn').textContent = u ? 'Undo ' + (u.k === 'add' ? 'last scan' : u.k === 'move' ? 'last move' : 'last remove') : 'Undo last';
@@ -1221,7 +1225,7 @@ async function sync(opts) {
     S.syncErr = null; backoff = 0; ok = true;
   } catch (e) {
     S.syncErr = e && e.kind ? e : { kind: e && e.name === 'AbortError' ? 'timeout' : 'net' };
-    backoff = Math.min(backoff ? backoff * 2 : 4000, S.pending.length ? 60000 : 300000);
+    backoff = Math.min(backoff ? backoff * 2 : 4000, S.ver == null ? 8000 : S.pending.length ? 60000 : 300000);   // short gaps until the Sheet has answered once
   } finally {
     S.syncing = false; S.linesBusy = false; derive(); render();
     if (ok) { if (S.pending.length || syncAgain || wantLines) scheduleSync(150); }
