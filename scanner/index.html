@@ -232,11 +232,11 @@ a.btn{text-decoration:none;display:inline-block}
         <button class="plate-btn" id="changeLoc" data-act="pad" hidden>Choose</button>
         <div class="plate-shop" id="shopBox" hidden>
           <div class="plate-hint" id="shopHint">Choose front/middle/back of store, then aisle number or aisle pair end.</div>
-          <div class="plate-step" id="shopZoneHead">Part of the store</div>
+          <div class="plate-step" id="shopZoneHead">Part of the shopfloor:</div>
           <div class="keys shop c3" id="shopZone" role="group" aria-labelledby="shopZoneHead"></div>
-          <div class="plate-step" id="shopWhereHead" hidden>Aisle, aisle end or area</div>
+          <div class="plate-step" id="shopWhereHead" hidden>Aisle, aisle end or area:</div>
           <div class="keys shop c2" id="shopWhere" role="group" aria-labelledby="shopWhereHead" hidden></div>
-          <div class="plate-step" id="shopPosHead">What is there</div>
+          <div class="plate-step" id="shopPosHead">What is there:</div>
           <div class="keys shop c3" id="shopPos" role="group" aria-labelledby="shopPosHead"></div>
           <div class="plate-note" id="shopOld" hidden>Stack, Shipper and Promo End need the new Code.gs in the Sheet. Paste it in and deploy a new version.</div>
         </div>
@@ -890,7 +890,7 @@ function renderShop() {
   if (base && !h.open) { fit = FIT3; keys = '<button class="span2" data-act="shopopen" aria-pressed="true"><span>' + esc(shopPlaceName(h)) + '</span></button><button class="back" data-act="shopopen">Change</button>'; }
   else if (p && p[2] && h.step === 'num') { head = 'Which ' + (h.place === 'A' ? 'aisle' : 'aisle end'); fit = FIT_NUM; keys = Array.from({ length: p[2] }, (_, i) => shopKey('shopnum', i + 1, shopNumName(h.place, i + 1), h.num === i + 1)).join('') + '<button class="back all" data-act="shopback">Change aisle, aisle end or area</button>'; }
   else keys = SHOP_PLACES.map(([v, t]) => shopKey('shopplace', v, t, h.place === v, v === 'FOS' ? 'all' : '')).join('');
-  $('shopWhereHead').textContent = head; $('shopWhereHead').hidden = $('shopWhere').hidden = !h.zone;
+  $('shopWhereHead').textContent = head + ':'; $('shopWhereHead').hidden = $('shopWhere').hidden = !h.zone;
   $('shopWhere').innerHTML = keys; fitKeys($('shopWhere'), fit);
   $('shopPosHead').hidden = $('shopPos').hidden = !ok; $('shopOld').hidden = ok;
   $('shopPos').innerHTML = SHOP_LEVELS.map(l => shopKey('shoppos', l, LEVELS[l], (S.cur ? S.cur.level : h.level) === l)).join(''); fitKeys($('shopPos'), FIT3);
