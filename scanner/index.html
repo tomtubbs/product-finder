@@ -80,6 +80,7 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .plate-loc{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;min-width:0}
 .plate-code{font-family:var(--display);font-weight:700;font-size:51px;line-height:.95;letter-spacing:.01em;min-width:0;overflow-wrap:anywhere}
 .plate-code.blank{font-size:26px;line-height:1.1}
+.plate-code.name{font-size:40px;line-height:1}
 .plate-sub{font-size:18px;font-weight:600}
 .plate-hint{font-size:15px;font-weight:600;flex-basis:100%}
 .plate-btn{background:var(--plate-ink);color:var(--plate);border-radius:8px;width:100%;min-height:48px;font-weight:600;font-size:22px;line-height:1.15;padding:9px 10px}
@@ -185,6 +186,17 @@ a.btn{text-decoration:none;display:inline-block}
 .keys button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:11px 0;font-family:var(--display);font-weight:700;font-size:22px}
 .keys button:active{background:var(--plate)}
 .keys button.wide2{grid-column:span 2;font-family:var(--body);font-size:15px;font-weight:600}
+.keys button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+/* the shop floor chooser: the same keys as the letters, with words on them and the text a little smaller */
+.keys.shop button{font-size:20px;letter-spacing:.03em;text-transform:uppercase;padding:13px 4px;line-height:1.1;min-width:0}
+.keys.c2{grid-template-columns:repeat(2,1fr)} .keys.c3{grid-template-columns:repeat(3,1fr)} .keys.c4{grid-template-columns:repeat(4,1fr)}
+.keys.shop button.back{font-family:var(--body);font-size:15px;font-weight:600;letter-spacing:0;text-transform:none}
+.keys.shop button.all{grid-column:1 / -1}
+.keys.shop.c4 button{letter-spacing:0;white-space:nowrap;padding-inline:2px}
+@media (max-width:359px){.keys.shop.c4{grid-template-columns:repeat(3,1fr)}}
+.pad-display.ph.long{font-family:var(--body);font-weight:600;font-size:17px;line-height:1.3;padding-bottom:10px}
+.pad-shop{display:grid;gap:10px}
+.pad-step{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom, 0px));z-index:35;background:var(--ink);color:var(--bg);
   border-radius:999px;padding:10px 18px;font-weight:600;font-size:15px;max-width:calc(100% - 32px);text-align:center}
 </style>
@@ -209,10 +221,6 @@ a.btn{text-decoration:none;display:inline-block}
         <button class="plate-btn" id="changeLoc" data-act="pad" hidden>Choose</button>
       </div>
       <div class="seg" role="group" aria-label="Where at this location" id="posSeg" hidden>
-        <button data-act="pos" data-pos="cage" aria-pressed="false">Cage</button>
-        <button data-act="pos" data-pos="pallet" aria-pressed="false">Pallet</button>
-        <button data-act="pos" data-pos="BOT" aria-pressed="false">Bottom shelf</button>
-        <button data-act="pos" data-pos="TOP" aria-pressed="false">Top shelf</button>
       </div>
       <div class="scanbar" id="scanbar" data-on="0">
         <span class="dot"></span>
@@ -311,13 +319,16 @@ a.btn{text-decoration:none;display:inline-block}
   <div class="sheet gut">
     <div class="pad-display ph" id="padDisplay">Aisle letters, then number</div>
     <div class="locgrid" id="padRecent"></div>
+    <div class="pad-shop" id="padShop" hidden>
+      <div class="pad-step" id="shopStep"></div>
+      <div class="keys shop" id="shopKeys"></div>
+      <div class="pad-step" id="shopPosHead">What is there</div>
+      <div class="keys shop c3" id="shopPos"></div>
+      <div class="sub" id="shopOld" hidden>Stack, Shipper and Promo End need the new Code.gs in the Sheet. Paste it in and deploy a new version.</div>
+    </div>
     <div class="keys" id="padLetters"></div>
     <div class="keys digits" id="padDigits"></div>
     <div class="seg small" role="group" aria-label="Where at this location" id="padPos">
-      <button data-act="padpos" data-pos="cage" aria-pressed="false">Cage</button>
-      <button data-act="padpos" data-pos="pallet" aria-pressed="false">Pallet</button>
-      <button data-act="padpos" data-pos="BOT" aria-pressed="false">Bottom shelf</button>
-      <button data-act="padpos" data-pos="TOP" aria-pressed="false">Top shelf</button>
     </div>
     <div class="btnrow">
       <button class="btn ghost" data-act="padclose" style="flex:1">Cancel</button>
@@ -330,13 +341,13 @@ a.btn{text-decoration:none;display:inline-block}
 (() => {
 'use strict';
 const IN_GOOGLE = !!(window.google && google.script && google.script.run);
-const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf' };
+const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf', STK: 'Stack', SHP: 'Shipper', PRO: 'Promo End' };
 // The place being worked in (a warehouse, a lockup, a shopfloor stack). The list comes from the
 // Sheet's Main Locations tab. Its first entry is the default, and scans made before main
 // locations existed belong to it.
 const DEFAULT_MAIN = 'Ambient Warehouse';
 const cleanMain = v => String(v ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, 40);
-const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2 };
+const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2, STK: 3, SHP: 4, PRO: 5 };
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -353,10 +364,10 @@ const newId = () => 'e' + Date.now().toString(36).padStart(9, '0') + Math.random
 
 const S = {
   cfg: null, snap: { stock: [], types: {}, at: 0 }, sheetInfo: null, syncErr: null, syncing: false,
-  pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, mainPicked: false, wantLoc: null, codes: new Map(), codeOf: new Map(), oldScript: false,
+  pending: [], cur: null, mains: [DEFAULT_MAIN], main: DEFAULT_MAIN, mainPicked: false, wantLoc: null, codes: new Map(), codeOf: new Map(), oldScript: false, ver: 0,
   stock: new Map(), byTuc: new Map(), types: new Map(),
   lines: new Map(), byLine: new Map(), byCuc: new Map(), linesMeta: null, linesBusy: false,
-  undo: [], last: null, tab: 'scan', q: '', qMain: '', ask: null, pad: { text: '', pos: '' },
+  undo: [], last: null, tab: 'scan', q: '', qMain: '', ask: null, pad: { text: '', pos: '' }, qKey: '',
 };
 { const c = ls.get('rs.cfg', null); if (c && typeof c.url === 'string') S.cfg = { url: c.url }; }
 { const s = ls.get('rs.snap', null); if (s && Array.isArray(s.stock)) S.snap = { stock: s.stock, types: s.types && typeof s.types === 'object' ? s.types : [], at: +s.at || 0 }; }
@@ -366,6 +377,7 @@ S.main = cleanMain(ls.get('rs.main', '')) || S.mains[0];
 const cleanCode = v => { const c = String(v ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 16); return c.length >= 2 ? c : ''; };
 function setCodes(list) { S.codes = new Map(); S.codeOf = new Map(); for (const r of Array.isArray(list) ? list : []) { const n = cleanMain(r && r[0]), c = cleanCode(r && r[1]); if (n && c && !S.codes.has(c)) { S.codes.set(c, n); S.codeOf.set(n, c); } } }
 setCodes(ls.get('rs.codes', null));
+S.ver = +ls.get('rs.ver', 0) || 0;
 // The main location is chosen afresh each time the scanner is opened. The choice lasts for this tab
 // (so a reload keeps it), and until it is made there is no location to scan into.
 const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { } } };
@@ -374,13 +386,13 @@ function pickMain(name) { S.main = name; S.mainPicked = true; ls.set('rs.main', 
 const defMain = () => S.mains[0] || DEFAULT_MAIN;
 { const i = ls.get('rs.sheet', null); if (i && typeof i === 'object') S.sheetInfo = i; }
 { const p = ls.get('rs.pending', []); S.pending = Array.isArray(p) ? p.filter(o => o && typeof o === 'object') : []; }
-if (S.mainPicked) { const c = ls.get('rs.cur', null); if (c && typeof c.base === 'string' && /^[A-Z]+\d+$/.test(c.base)) S.cur = { base: c.base, level: c.level === 'BOT' || c.level === 'TOP' ? c.level : '' }; }
+if (S.mainPicked) { const c = ls.get('rs.cur', null); if (c && typeof c.base === 'string' && /^[A-Z]+\d+$/.test(c.base)) S.cur = { base: c.base, level: typeof c.level === 'string' && Object.prototype.hasOwnProperty.call(LEVELS, c.level) ? c.level : '' }; }
 const savePending = () => { if (!ls.set('rs.pending', S.pending)) S.storeFail = true; };
 
 /* ---------- locations and barcodes ---------- */
 // A location is kept as "<code>@<main location>", for example "B6-TOP@Ambient Warehouse".
 // A key with no main location is one saved by an earlier version, and belongs to the default.
-const LOC_RE = /^([A-Z]{1,6})(\d{1,4})(?:-(BOT|TOP))?$/;
+const LOC_RE = /^([A-Z]{1,6})(\d{1,4})(?:-(BOT|TOP|STK|SHP|PRO))?$/;
 function splitLoc(key) {
   const k = String(key), i = k.indexOf('@'), code = i < 0 ? k : k.slice(0, i), main = (i < 0 ? '' : cleanMain(k.slice(i + 1))) || defMain();
   const m = LOC_RE.exec(code); if (!m) return null;
@@ -393,9 +405,9 @@ const curKey = () => locKey(S.cur.base, S.cur.level, S.main);
 function parseLoc(raw) {
   let u = String(raw).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   u = u.replace(/^LOC-/, '');
-  const m = /^(?:([A-Z]{2,16})-)?([A-Z]{1,6})-?(\d{1,4})(?:-?(BOT|BOTTOM|TOP))?$/.exec(u);
+  const m = /^(?:([A-Z]{2,16})-)?([A-Z]{1,6})-?(\d{1,4})(?:-?(BOT|BOTTOM|TOP|STK|SHP|PRO))?$/.exec(u);
   if (!m) return null;
-  return { base: m[2] + String(+m[3]), level: m[4] ? (m[4] === 'TOP' ? 'TOP' : 'BOT') : '', code: m[1] || '' };
+  return { base: m[2] + String(+m[3]), level: m[4] ? (m[4] === 'BOTTOM' ? 'BOT' : m[4]) : '', code: m[1] || '' };
 }
 const normTuc = d => d.replace(/^0+/, '') || '0';
 function parseScan(raw) {
@@ -416,10 +428,35 @@ const cmpMain = (a, b) => mainRank(a) - mainRank(b) || a.localeCompare(b);
 function cmpLoc(a, b) {
   const x = splitLoc(a), y = splitLoc(b);
   if (!x || !y) return String(a).localeCompare(String(b));
+  const p = x.main === y.main && isShop(x.main) ? shopParts(x.base) : null, q = p ? shopParts(y.base) : null;
+  if (p && q) return SHOP_ZONES.findIndex(z => z[0] === p.zone) - SHOP_ZONES.findIndex(z => z[0] === q.zone) || SHOP_PLACES.indexOf(shopPlace(p.place)) - SHOP_PLACES.indexOf(shopPlace(q.place)) || p.num - q.num || LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level];
   return cmpMain(x.main, y.main) || x.aisle.localeCompare(y.aisle) || x.num - y.num || LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level];
 }
+/* ---------- the shop floor ---------- */
+// On the shop floor a place is chosen by name, not typed as a bay: a part of the store (front, middle, back),
+// then an aisle, an aisle end or a named area. It is still kept as an ordinary bay code so the Sheet needs
+// nothing new: F, M or B for the part of the store, then A7 (aisle 7), E7 (the end between aisles 7 and 8)
+// or CAFE0, DELI0, MF0, FRV0, FOS0. So FA7 is the front of aisle 7, and BE7 the end of aisles 7-8 at the back.
+// What is there (a Stack, a Shipper or a Promo End) is kept the way a shelf is: FA7-STK.
+const SHOP_ZONES = [['F', 'Front'], ['M', 'Middle'], ['B', 'Back']];
+const SHOP_PLACES = [['A', 'Aisle', 16], ['E', 'Aisle end', 15], ['CAFE', 'Cafe', 0], ['DELI', 'Deli', 0], ['MF', 'M&F', 0], ['FRV', 'FRV', 0], ['FOS', 'Front of Store', 0]];
+const SHOP_LEVELS = ['STK', 'SHP', 'PRO'];
+const isShop = main => S.codeOf.get(main) === 'SHOP' || /^shop\s*floor/i.test(String(main));
+const shopLevelsOk = () => S.ver >= 7;   // an older Sheet script would throw these scans away
+const shopPlace = code => SHOP_PLACES.find(x => x[0] === code);
+function shopParts(base) {
+  const m = /^([FMB])(CAFE|DELI|FRV|FOS|MF|A|E)(\d{1,2})$/.exec(String(base)); if (!m) return null;
+  const max = shopPlace(m[2])[2], n = +m[3];
+  if (max ? n < 1 || n > max : n !== 0) return null;
+  return { zone: m[1], place: m[2], num: n };
+}
+const zoneName = z => (SHOP_ZONES.find(x => x[0] === z) || ['', ''])[1];
+const shopNumName = (place, n) => place === 'A' ? 'Aisle ' + n : 'End ' + n + '-' + (n + 1);
+const shopPlaceName = p => shopPlace(p.place)[2] ? shopNumName(p.place, p.num) : shopPlace(p.place)[1];
+// What a bay is called on screen: "Aisle 7 (front)" on the shop floor, the code itself anywhere else.
+function baseLabel(base, main) { const p = isShop(main) ? shopParts(base) : null; return p ? shopPlaceName(p) + ' (' + zoneName(p.zone).toLowerCase() + ')' : base; }
 // "B6 top shelf", with the main location added only when it is not the one being worked in.
-function locLabel(key) { const s = splitLoc(key); return s ? s.base + (s.level ? ' ' + LEVELS[s.level].toLowerCase() : '') + (s.main !== S.main ? ' in ' + s.main : '') : String(key); }
+function locLabel(key) { const s = splitLoc(key); return s ? baseLabel(s.base, s.main) + (s.level ? ' ' + LEVELS[s.level].toLowerCase() : '') + (s.main !== S.main ? ' in ' + s.main : '') : String(key); }
 const noteLoc = (key, main) => { const s = splitLoc(key); return s ? s.code + (s.main !== main ? ' (' + s.main + ')' : '') : String(key); };
 const typeOf = baseKey => S.types.get(baseKey) || '';
 const typeLabel = baseKey => { const t = typeOf(baseKey); return t === 'cage' ? 'Cage' : t === 'pallet' ? 'Pallet' : ''; };
@@ -519,10 +556,14 @@ function setType(baseKey, type) {
 }
 // The four-way choice under the plate: Cage and Pallet say what stands on the floor at this
 // location and scan into it. Bottom shelf and Top shelf scan into the shelves above.
+const POS_BAY = [['cage', 'Cage'], ['pallet', 'Pallet'], ['BOT', 'Bottom shelf'], ['TOP', 'Top shelf']];
+const POS_SHOP = SHOP_LEVELS.map(l => [l, LEVELS[l]]);
+const posButtons = (list, act, on) => list.map(([v, t]) => '<button data-act="' + act + '" data-pos="' + v + '" aria-pressed="' + (v === on) + '">' + t + '</button>').join('');
 function setPos(pos) {
   if (!S.cur) return;
   if (pos === 'cage' || pos === 'pallet') { setLoc(S.cur.base, '', true); setType(locKey(S.cur.base, '', S.main), pos); }
   else if (pos === 'BOT' || pos === 'TOP') setLoc(S.cur.base, pos, true);
+  else if (SHOP_LEVELS.includes(pos)) setLoc(S.cur.base, S.cur.level === pos ? '' : pos, true);   // tapping the one in use clears it
   signal('tick'); render();
 }
 
@@ -564,27 +605,59 @@ function closeMain() { $('mainModal').hidden = true; S.wantLoc = null; focusScan
 
 /* ---------- location pad ---------- */
 function openPad() {
-  S.pad = { text: '', pos: '' };
+  S.pad = { text: '', pos: '', shop: isShop(S.main) ? { zone: '', place: '', num: 0, step: 'zone' } : null };
   if (!$('padLetters').childElementCount) {
     $('padLetters').innerHTML = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(c => '<button data-act="padkey" data-key="' + c + '">' + c + '</button>').join('') + '<button class="wide2" data-act="padback">Delete</button>';
     $('padDigits').innerHTML = '123456789'.split('').concat(['0']).map(c => '<button data-act="padkey" data-key="' + c + '">' + c + '</button>').join('');
   }
-  $('padRecent').innerHTML = recentBases().map(b => '<button class="locchip" data-act="padpick" data-base="' + esc(b) + '"><b>' + esc(b) + '</b></button>').join('');
-  renderPad(); $('padModal').hidden = false;
+  const shop = !!S.pad.shop;
+  $('padRecent').innerHTML = recentBases().filter(b => !shop || shopParts(b)).map(b => '<button class="locchip" data-act="padpick" data-base="' + esc(b) + '"><b>' + esc(baseLabel(b, S.main)) + '</b></button>').join('');
+  $('padShop').hidden = !shop; $('padLetters').hidden = shop; $('padDigits').hidden = shop; $('padPos').hidden = shop;
+  renderPad(); $('padModal').hidden = false; $('padModal').firstElementChild.scrollTop = 0;
+}
+// The bay chosen on the pad so far, or '' while it is not complete.
+function padBase() {
+  const h = S.pad.shop;
+  if (h) return h.zone && h.place && (h.num || !shopPlace(h.place)[2]) ? h.zone + h.place + h.num : '';
+  const p = /\d$/.test(S.pad.text) ? parseLoc(S.pad.text) : null; return p ? p.base : '';
 }
 function renderPad() {
-  const t = S.pad.text, p = /\d$/.test(t) ? parseLoc(t) : null;
-  $('padDisplay').textContent = t || 'Aisle letters, then number'; $('padDisplay').classList.toggle('ph', !t);
-  $('padOk').disabled = !p;
-  const shown = S.pad.pos || (p ? typeOf(locKey(p.base, '', S.main)) : '');
-  for (const b of $('padPos').children) b.setAttribute('aria-pressed', String(b.dataset.pos === shown));
+  const h = S.pad.shop, base = padBase();
+  $('padOk').disabled = !base;
+  if (!h) {
+    const t = S.pad.text;
+    $('padDisplay').textContent = t || 'Aisle letters, then number'; $('padDisplay').classList.toggle('ph', !t); $('padDisplay').classList.remove('long');
+    $('padPos').innerHTML = posButtons(POS_BAY, 'padpos', S.pad.pos || (base ? typeOf(locKey(base, '', S.main)) : ''));
+    return;
+  }
+  const said = [zoneName(h.zone), !h.place ? '' : shopPlace(h.place)[2] ? (h.num ? shopNumName(h.place, h.num) : shopPlace(h.place)[1]) : shopPlace(h.place)[1]].filter(Boolean).join(' \u00b7 ');
+  $('padDisplay').textContent = said || 'Choose front/middle/back of store, then aisle number or aisle pair end.';
+  $('padDisplay').classList.toggle('ph', !said); $('padDisplay').classList.toggle('long', !said);
+  const key = (act, v, text, on, cls) => '<button data-act="' + act + '" data-v="' + v + '" aria-pressed="' + !!on + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</button>';
+  const back = '<button class="back all" data-act="shopback">' + (h.step === 'num' ? 'Change aisle, aisle end or area' : 'Change part of the store') + '</button>';
+  let step, cols, keys;
+  if (h.step === 'zone') { step = 'Part of the store'; cols = 'c3'; keys = SHOP_ZONES.map(([v, t]) => key('shopzone', v, t, h.zone === v)).join(''); }
+  else if (h.step === 'place') { step = zoneName(h.zone) + ' of store: where'; cols = 'c2'; keys = SHOP_PLACES.map(([v, t]) => key('shopplace', v, t, h.place === v, v === 'FOS' ? 'all' : '')).join('') + back; }
+  else { step = zoneName(h.zone) + ' of store: which ' + (h.place === 'A' ? 'aisle' : 'aisle end'); cols = 'c4'; keys = Array.from({ length: shopPlace(h.place)[2] }, (_, i) => key('shopnum', i + 1, shopNumName(h.place, i + 1), h.num === i + 1)).join('') + back; }
+  $('shopStep').textContent = step; $('shopKeys').className = 'keys shop ' + cols; $('shopKeys').innerHTML = keys;
+  const ok = shopLevelsOk();
+  $('shopPos').hidden = !ok; $('shopPosHead').hidden = !ok; $('shopOld').hidden = ok;
+  $('shopPos').innerHTML = posButtons(POS_SHOP, 'padpos', S.pad.pos);
 }
 function closePad() { $('padModal').hidden = true; focusScan(); }
 function padOk() {
-  const p = parseLoc(S.pad.text), pos = S.pad.pos; if (!p) return;
-  closePad(); rememberLoc(p.base);
-  setLoc(p.base, pos === 'BOT' || pos === 'TOP' ? pos : '');
-  if (pos === 'cage' || pos === 'pallet') setType(locKey(p.base, '', S.main), pos);
+  const base = padBase(), pos = S.pad.pos; if (!base) return;
+  closePad(); rememberLoc(base);
+  setLoc(base, pos === 'BOT' || pos === 'TOP' || (SHOP_LEVELS.includes(pos) && shopLevelsOk()) ? pos : '');
+  if (pos === 'cage' || pos === 'pallet') setType(locKey(base, '', S.main), pos);
+}
+function shopStep(act, v) {
+  const h = S.pad.shop; if (!h) return;
+  if (act === 'shopzone') { h.zone = v; h.step = 'place'; }
+  else if (act === 'shopplace') { if (h.place !== v) h.num = 0; h.place = v; if (shopPlace(v)[2]) h.step = 'num'; }
+  else if (act === 'shopnum') h.num = +v;
+  else if (act === 'shopback') h.step = h.step === 'num' ? 'place' : 'zone';
+  renderPad();
 }
 // Recently used locations, remembered for each main location.
 const recentAll = () => (ls.get('rs.recent', []) || []).map(splitLoc).filter(s => s && !s.level).map(s => s.baseKey);
@@ -594,6 +667,7 @@ function rememberLoc(base) { const k = locKey(base, '', S.main), r = recentAll()
 /* ---------- scan input ---------- */
 // A scanned bay label. One that carries a main location code sets the main location too.
 function scanLoc(p) {
+  if (SHOP_LEVELS.includes(p.level) && !shopLevelsOk()) p = Object.assign({}, p, { level: '' });
   if (p.code) {
     const name = S.codes.get(p.code);
     if (!name) { S.last = { k: 'bad', status: 'Label not recognised', title: p.code + ' ' + p.base, sub: S.codes.size ? 'No main location has the code ' + p.code + '. Add it in the Code column of the Main Locations tab of the Sheet, then tap Sync now on the Setup tab.' : 'This label names its main location, but this phone has no codes yet. Tap Sync now on the Setup tab.' }; signal('bad'); return render(); }
@@ -612,7 +686,7 @@ function onScan(raw) {
   if (S.ask) { toast('Choose an option for the last scan first.'); return signal('bad'); }
   if (!$('mainModal').hidden) closeMain();
   if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); scanLoc(p); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
-  if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = (p.kind === 'loc' && p.code && S.codes.get(p.code)) || ''; signal('tick'); return renderFind(); }
+  if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = (p.kind === 'loc' && p.code && S.codes.get(p.code)) || ''; S.qKey = ''; signal('tick'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
   if (p.kind === 'loc') return scanLoc(p);
   if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product barcode or a location label.' }; signal('bad'); return render(); }
@@ -633,8 +707,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter') { if (keyBuf) { e.preventDefault(); const v = keyBuf; keyBuf = ''; clearTimeout(keyT); onScan(v); } return; }
   if (e.key.length === 1) { keyBuf += e.key; clearTimeout(keyT); keyT = setTimeout(() => { const v = keyBuf; keyBuf = ''; if (v.length >= 6) onScan(v); }, 450); }
 });
-$('q').addEventListener('input', () => { S.q = $('q').value.trim(); S.qMain = ''; renderFind(); });
-$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } S.q = $('q').value.trim(); S.qMain = ''; renderFind(); $('q').select(); } });
+$('q').addEventListener('input', () => { S.q = $('q').value.trim(); S.qMain = ''; S.qKey = ''; renderFind(); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } S.q = $('q').value.trim(); S.qMain = ''; S.qKey = ''; renderFind(); $('q').select(); } });
 
 /* ---------- sound and flash ---------- */
 let actx = null;
@@ -683,15 +757,16 @@ function renderScan() {
   $('mainName').textContent = S.mainPicked ? S.main : 'Choose main location'; $('mainPre').hidden = !S.mainPicked; $('changeLoc').hidden = !S.mainPicked;
   if (cur) {
     const key = curKey(), pos = cur.level || typeOf(locKey(cur.base, '', S.main));
-    code.textContent = cur.base; code.classList.remove('blank');
-    $('plateSub').textContent = posLabel(key) || 'Which bay or cage?'; $('plateHint').hidden = true;
-    $('changeLoc').textContent = 'Change'; $('posSeg').hidden = false;
-    for (const b of $('posSeg').children) b.setAttribute('aria-pressed', String(b.dataset.pos === pos));
+    const shop = isShop(S.main), sp = shop ? shopParts(cur.base) : null;
+    code.textContent = sp ? shopPlaceName(sp) : cur.base; code.classList.remove('blank'); code.classList.toggle('name', !!sp);
+    $('plateSub').textContent = sp ? zoneName(sp.zone) + ' of store' + (cur.level ? ' \u00b7 ' + LEVELS[cur.level] : '') : shop ? (cur.level ? LEVELS[cur.level] : '') : posLabel(key) || 'Which bay or cage?'; $('plateHint').hidden = true;
+    $('changeLoc').textContent = 'Change'; $('posSeg').hidden = shop && !shopLevelsOk();
+    $('posSeg').innerHTML = posButtons(shop ? POS_SHOP : POS_BAY, 'pos', pos);
     const items = sortedItems(key);
     $('hereHead').textContent = 'In ' + locLabel(key) + ' (' + items.length + ')';
     $('hereList').innerHTML = items.length ? items.map(([t, v]) => itemHTML(key, t, v)).join('') : '<li class="empty">Nothing logged here yet. Products you scan now will be listed here, newest first.</li>';
   } else {
-    code.textContent = 'Choose location'; code.classList.add('blank');
+    code.textContent = 'Choose location'; code.classList.add('blank'); code.classList.remove('name');
     $('plateSub').textContent = ''; $('plateHint').hidden = false; $('plateHint').textContent = S.mainPicked ? 'Scan Bay Barcode, or tap Choose' : 'Scan Bay Barcode, or choose Main location'; $('changeLoc').textContent = 'Choose'; $('posSeg').hidden = true;
     $('hereHead').textContent = 'In this location';
     $('hereList').innerHTML = '<li class="empty">Choose a location to see what is logged there.</li>';
@@ -709,20 +784,24 @@ function productCard(tuc) {
   for (const l of locs) {
     const s = splitLoc(l);
     if (s.main !== main) { h += (main === null ? '' : '</div>') + '<div class="lvl">' + esc(s.main) + '</div><div class="locgrid">'; main = s.main; }
-    h += '<button class="locchip" data-act="openloc" data-key="' + esc(s.baseKey) + '"><b>' + esc(s.base) + '</b><span>' + esc(posLabel(l)) + '</span></button>';
+    h += '<button class="locchip" data-act="openloc" data-key="' + esc(s.baseKey) + '"><b>' + esc(baseLabel(s.base, s.main)) + '</b><span>' + esc(posLabel(l)) + '</span></button>';
   }
   return h + '</div></div>';
 }
 function locationHTML(baseKey) {
-  const s = splitLoc(baseKey), ty = typeOf(s.baseKey);
-  let h = '<div class="card"><div class="lvl" style="margin:0">' + esc(s.main) + '</div><div class="card-head" style="justify-content:space-between;align-items:center"><div class="loc-title">' + esc(s.base) + '</div>' +
-    '<div class="seg small" role="group" aria-label="What is on the floor here" style="min-width:150px"><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="cage" aria-pressed="' + (ty === 'cage') + '">Cage</button><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="pallet" aria-pressed="' + (ty === 'pallet') + '">Pallet</button></div></div>';
-  for (const lv of ['', 'BOT', 'TOP']) {
+  const s = splitLoc(baseKey), ty = typeOf(s.baseKey), shop = isShop(s.main), name = baseLabel(s.base, s.main);
+  let h = '<div class="card"><div class="lvl" style="margin:0">' + esc(s.main) + '</div><div class="card-head" style="justify-content:space-between;align-items:center"><div class="loc-title">' + esc(name) + '</div>' +
+    (shop ? '' : '<div class="seg small" role="group" aria-label="What is on the floor here" style="min-width:150px"><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="cage" aria-pressed="' + (ty === 'cage') + '">Cage</button><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="pallet" aria-pressed="' + (ty === 'pallet') + '">Pallet</button></div>') + '</div>';
+  // Every part of the bay that holds something. A bay away from the shop floor always shows its floor level too.
+  let shown = 0;
+  for (const lv of shop ? ['STK', 'SHP', 'PRO', '', 'BOT', 'TOP'] : ['', 'BOT', 'TOP', 'STK', 'SHP', 'PRO']) {
     const key = locKey(s.base, lv, s.main), items = sortedItems(key);
-    if (!items.length && lv) continue;
-    h += '<div class="lvl">' + esc(posLabel(key) || 'Cage or pallet') + ' (' + items.length + ')</div>' + (items.length ? '<ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul>' : '<div class="sub">Nothing logged here.</div>');
+    if (!items.length && (lv || shop)) continue;
+    shown++;
+    h += '<div class="lvl">' + esc(posLabel(key) || (shop ? 'Stack, shipper or promo end not chosen' : 'Cage or pallet')) + ' (' + items.length + ')</div>' + (items.length ? '<ul class="items">' + items.map(([t, v]) => itemHTML(key, t, v)).join('') + '</ul>' : '<div class="sub">Nothing logged here.</div>');
   }
-  h += '<button class="btn wide" data-act="scaninto" data-key="' + esc(s.baseKey) + '">Scan into ' + esc(s.base) + '</button></div>';
+  if (!shown) h += '<div class="sub">Nothing logged here.</div>';
+  h += '<button class="btn wide" data-act="scaninto" data-key="' + esc(s.baseKey) + '">Scan into ' + esc(name) + '</button></div>';
   return h;
 }
 function allLocationsHTML() {
@@ -733,7 +812,7 @@ function allLocationsHTML() {
   let h = '<div class="summary">' + total + ' logged ' + (total === 1 ? 'line' : 'lines') + ' across ' + nb + (nb === 1 ? ' location' : ' locations') + '. Tap one to see what is in it.</div>';
   for (const main of Array.from(per.keys()).sort(cmpMain)) {
     const bases = Array.from(per.get(main)).sort((x, y) => cmpLoc(x[0], y[0]));
-    h += '<div class="aisle"><h3>' + esc(main) + '</h3><div class="locgrid">' + bases.map(([k, n]) => '<button class="locchip" data-act="openloc" data-key="' + esc(k) + '"><b>' + esc(splitLoc(k).base) + '</b><span>' + n + '</span></button>').join('') + '</div></div>';
+    h += '<div class="aisle"><h3>' + esc(main) + '</h3><div class="locgrid">' + bases.map(([k, n]) => '<button class="locchip" data-act="openloc" data-key="' + esc(k) + '"><b>' + esc(baseLabel(splitLoc(k).base, main)) + '</b><span>' + n + '</span></button>').join('') + '</div></div>';
   }
   return h;
 }
@@ -759,6 +838,7 @@ function findProducts(q) {
 function renderFind() {
   const q = S.q, out = $('findOut');
   if (!q) { out.innerHTML = allLocationsHTML(); return; }
+  if (S.qKey) { out.innerHTML = locationHTML(S.qKey); return; }   // a place opened by name, which a typed search could not spell
   let h = '';
   // A typed search only counts as a coded bay (LKUP B6) when the code is a real one, so a product search of several words still finds products.
   let loc = /^\d+$/.test(q.replace(/\s/g, '')) ? null : parseLoc(q);
@@ -857,11 +937,12 @@ document.addEventListener('click', e => {
   else if (a === 'padkey') { if (S.pad.text.length < 10) S.pad.text += b.dataset.key; renderPad(); }
   else if (a === 'padback') { S.pad.text = S.pad.text.slice(0, -1); renderPad(); }
   else if (a === 'padpos') { S.pad.pos = S.pad.pos === b.dataset.pos ? '' : b.dataset.pos; renderPad(); }
-  else if (a === 'padpick') { S.pad.text = b.dataset.base; renderPad(); }
+  else if (a === 'padpick') { const sp = S.pad.shop && shopParts(b.dataset.base); if (sp) Object.assign(S.pad.shop, sp, { step: shopPlace(sp.place)[2] ? 'num' : 'place' }); else S.pad.text = b.dataset.base; renderPad(); }
+  else if (a === 'shopzone' || a === 'shopplace' || a === 'shopnum' || a === 'shopback') shopStep(a, b.dataset.v);
   else if (a === 'padok') padOk();
   else if (a === 'padclose') closePad();
-  else if (a === 'qclear') { $('q').value = ''; S.q = ''; S.qMain = ''; renderFind(); }
-  else if (a === 'openloc') { const s = splitLoc(b.dataset.key); if (s) { $('q').value = s.base; S.q = s.base; S.qMain = s.main; renderFind(); $('main').scrollTop = 0; } }
+  else if (a === 'qclear') { $('q').value = ''; S.q = ''; S.qMain = ''; S.qKey = ''; renderFind(); }
+  else if (a === 'openloc') { const s = splitLoc(b.dataset.key); if (s) { const name = baseLabel(s.base, s.main); $('q').value = name; S.q = name; S.qMain = s.main; S.qKey = name === s.base ? '' : s.baseKey; renderFind(); $('main').scrollTop = 0; } }
   else if (a === 'scaninto') { const s = splitLoc(b.dataset.key); if (s) { pickMain(s.main); rememberLoc(s.base); setTab('scan'); setLoc(s.base, ''); } }
   else if (a === 'snd') signal(b.dataset.snd);
   else if (a === 'sync-now') sync();
@@ -956,6 +1037,7 @@ async function sync(opts) {
     S.snap = { stock: Array.isArray(data.stock) ? data.stock : [], types: data.types && typeof data.types === 'object' ? data.types : [], at: Date.now() };
     ls.set('rs.snap', S.snap);
     S.oldScript = !Array.isArray(data.mains);
+    S.ver = +data.version || 0; ls.set('rs.ver', S.ver);
     { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { S.mains = a; ls.set('rs.mains', a); } }
     if (Array.isArray(data.codes)) { setCodes(data.codes); ls.set('rs.codes', data.codes.slice(0, 60)); }
     if (data.sheet && typeof data.sheet === 'object') { S.sheetInfo = { name: String(data.sheet.name || ''), url: String(data.sheet.url || '') }; ls.set('rs.sheet', S.sheetInfo); }
