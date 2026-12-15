@@ -219,6 +219,7 @@ a.btn{text-decoration:none;display:inline-block}
 .plate .keys button{background:var(--plate-ink);color:#fff;border-color:var(--plate-ink)}
 .plate .keys button:active{background:#3B4652}
 .plate .keys button[aria-pressed="true"]{background:#fff;color:var(--plate-ink);border-color:var(--plate-ink);box-shadow:inset 0 0 0 2px var(--plate-ink)}
+.errbar{display:block;width:100%;border:0;text-align:left;background:var(--bad-bg);color:var(--bad);font:600 14px/1.3 var(--body);padding:8px 16px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom, 0px));z-index:35;background:var(--ink);color:var(--bg);
   border-radius:999px;padding:10px 18px;font-weight:600;font-size:15px;max-width:calc(100% - 32px);text-align:center}
 </style>
@@ -230,6 +231,7 @@ a.btn{text-decoration:none;display:inline-block}
     <div class="brand" id="brand">Scanning products into locations:</div>
     <button class="chip" id="saveChip" data-s="wait" data-act="tab" data-tab="setup" aria-label="Saving status"><i></i><span id="saveChipText">Not connected</span></button>
   </header>
+  <button class="errbar" id="errBar" data-act="tab" data-tab="setup" hidden></button>
 
   <main id="main">
     <section class="view gut" id="view-scan" aria-label="Scan">
@@ -404,7 +406,7 @@ const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf', PAL: 'Pallet', CAG: 'Cag
 // locations existed belong to it.
 const DEFAULT_MAIN = 'Ambient Warehouse';
 // The version of the Sheet's script this page was written for.
-const PAGE_FOR = 10;
+const PAGE_FOR = 11;
 const cleanMain = v => String(v ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, 40);
 const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2, PAL: 3, CAG: 4, STK: 5, SHP: 6, FPU: 7, PRO: 8, PLN: 9 };
 
@@ -533,6 +535,20 @@ function mainKind(main) {
     : ({ SHOP: 'shop', LKUP: 'lkup', BEER: 'beer', WHSE: 'whse' })[S.codeOf.get(main)] || '';
 }
 const isShop = main => mainKind(main) === 'shop';
+// A picked main location that the Sheet no longer lists (its name was changed there). The script files its scans under
+// the same name in other capitals, else the main location that has the name as its code, else the only listed one of
+// the same kind (zoneMain_ in Code.gs). The phone goes there too, so that the plate, the list under it and the zone's
+// layouts are those of the place the scans go to. The place chosen on the plate stays.
+function followMain() {
+  if (!S.mainPicked || S.mains.includes(S.main)) return false;
+  const low = S.main.toLowerCase(), up = S.main.toUpperCase(), kind = mainKind(S.main);
+  let to = S.mains.find(m => m.toLowerCase() === low) || S.mains.find(m => S.codeOf.get(m) === up) || '';
+  if (!to && kind) { const hits = S.mains.filter(m => mainKind(m) === kind); if (hits.length === 1) to = hits[0]; }
+  if (!to) return false;
+  S.main = to; ls.set('rs.main', to);
+  if (S.layZone) { const z = splitLoc(S.layZone); S.layZone = z ? locKey(z.base, '', to) : ''; }
+  return true;
+}
 // A Sheet script older than version 7 throws away a scan whose location ends -STK, -SHP or -PRO. Which version is
 // in the Sheet is only known once it has answered since this page loaded (S.ver is null until then). Until then
 // the page asks for what is there, but takes no scan at a Stack, Shipper, FPU, Promo or Plinth (sheetWait)
@@ -655,21 +671,21 @@ function openLay() {
   const h = S.zone, kind = onZone();
   if ((kind !== 'whse' && kind !== 'lkup') || h.where !== 'Z' || !h.num) return;
   if (!laysOk()) { toast(S.ver == null ? 'Waiting for the Sheet to answer. Try again in a moment.' : 'Layouts need the new Code.gs in the Sheet.'); return signal('bad'); }
-  S.layZone = locKey('Z' + h.num, '', S.main); $('layIn').value = '';
+  S.layZone = locKey('Z' + h.num, '', S.main); S.layProblem = ''; $('layIn').value = '';
   renderLay(); $('layModal').hidden = false; $('layModal').firstElementChild.scrollTop = 0; scanEl.blur();
 }
 function renderLay() {
   const L = layZoneOf(); if (!L) return;
   const have = L.z ? L.z.layouts : [], low = new Set(have.map(x => x.toLowerCase())), typed = cleanLayout($('layIn').value).toLowerCase();
   $('layTitle').textContent = 'Layouts in Zone ' + L.n;
-  $('layList').innerHTML = have.length ? have.map(n => '<li class="item" style="grid-template-columns:1fr auto"><div class="item-main"><div class="item-desc">' + esc(n) + '</div></div><button class="xbtn" data-act="layrem" data-v="' + esc(n) + '" aria-label="Remove ' + esc(n) + '">Remove</button></li>').join('') : '<li class="empty">No layouts are listed for this zone yet.</li>';
+  $('layList').innerHTML = (S.layProblem ? '<li class="empty" style="color:var(--bad)">The last change was not saved. The Sheet said: ' + esc(S.layProblem) + '</li>' : '') + (have.length ? have.map(n => '<li class="item" style="grid-template-columns:1fr auto"><div class="item-main"><div class="item-desc">' + esc(n) + '</div></div><button class="xbtn" data-act="layrem" data-v="' + esc(n) + '" aria-label="Remove ' + esc(n) + '">Remove</button></li>').join('') : '<li class="empty">No layouts are listed for this zone yet.</li>');
   // every layout already known: from the product list, and from the other zones
   const known = new Map(); for (const n of S.layNames) known.set(n.toLowerCase(), n); for (const [k, e] of S.layouts) if (!known.has(k)) known.set(k, e.name);
   const picks = Array.from(known).filter(([k]) => !low.has(k) && (!typed || k.includes(typed))).map(x => x[1]).sort((a, b) => a.localeCompare(b));
   $('layPick').innerHTML = picks.slice(0, 30).map(n => { const e = S.layouts.get(n.toLowerCase()); return '<button class="bigbtn" data-act="layadd" data-v="' + esc(n) + '">' + esc(n) + (e ? '<small>Also in ' + esc(e.zones.map(z => 'Zone ' + z.n + (z.main !== L.s.main ? ' (' + z.main + ')' : '')).join(', ')) + '</small>' : '') + '</button>'; }).join('');
   $('layNote').textContent = (picks.length > 30 ? 'Showing 30 of ' + picks.length + ' known layouts. Type part of a name to narrow them down. ' : picks.length ? 'Tap a layout to add it, or type a new name and tap Add. ' : 'Type a layout name and tap Add. ') + 'They can also be typed into the Zones tab of the Sheet, from column D across.';
 }
-function setLayouts(list, add, remove) { const L = layZoneOf(); if (!L) return; pushOps([{ t: 'zone', loc: L.s.baseKey, layouts: cleanLayouts(list), add: cleanLayouts(add || []), remove: cleanLayouts(remove || []) }]); renderLay(); }
+function setLayouts(list, add, remove) { const L = layZoneOf(); if (!L) return; S.layProblem = ''; pushOps([{ t: 'zone', loc: L.s.baseKey, layouts: cleanLayouts(list), add: cleanLayouts(add || []), remove: cleanLayouts(remove || []) }]); renderLay(); }
 function addLayout(v) {
   const L = layZoneOf(), n = cleanLayout(v); if (!L) return;
   if (!n) { toast('Type a layout name first.'); return signal('bad'); }
@@ -679,7 +695,7 @@ function addLayout(v) {
   if (have.length >= 20) { toast('A zone can list 20 layouts.'); return signal('bad'); }
   $('layIn').value = ''; signal('tick'); setLayouts(have.concat([n]), [n], []);
 }
-function closeLay() { $('layModal').hidden = true; S.layZone = ''; focusScan(); }
+function closeLay() { $('layModal').hidden = true; S.layZone = ''; S.layProblem = ''; focusScan(); }
 $('layIn').addEventListener('input', renderLay);
 $('layIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addLayout($('layIn').value); } });
 const zoneName = z => (SHOP_ZONES.find(x => x[0] === z) || ['', ''])[1];
@@ -881,7 +897,7 @@ function logTuc(tuc, via) {
     signal('bad'); return render();
   }
   if (sheetWait()) {
-    S.last = { k: 'bad', wait: true, status: 'Not logged', title: 'Waiting for the Sheet to answer', sub: 'A scan at a ' + (NEW_LEVELS.includes(S.cur.level) ? 'Pallet or Cage' : 'Stack, Shipper, FPU, Promo or Plinth') + ' is taken once the Sheet has answered since this page opened. That normally takes a few seconds. Then scan it again.' };
+    S.last = { k: 'bad', wait: true, status: 'Not logged', title: 'Waiting for the Sheet to answer', sub: S.syncErr && S.syncErr.kind === 'script' ? 'The Sheet is reporting a problem, so a scan here cannot be taken yet. The Setup tab says what it is.' : 'A scan at a ' + (NEW_LEVELS.includes(S.cur.level) ? 'Pallet or Cage' : 'Stack, Shipper, FPU, Promo or Plinth') + ' is taken once the Sheet has answered since this page opened. That normally takes a few seconds. Then scan it again.' };
     if (linked() && !S.syncing) scheduleSync(0);   // a refused scan asks the Sheet again at once
     signal('bad'); return render();
   }
@@ -909,7 +925,7 @@ function doMove(from, to, tuc, via) {
 function doRemove(loc, tuc) {
   const old = (S.stock.get(loc) || new Map()).get(tuc); if (!(old > 0)) return;
   S.undo.push({ k: 'rem', loc, tuc, v: old });
-  toast('Removed from ' + locLabel(loc) + '. Undo is on the Scan tab.');
+  toast('Removed ' + describe(tuc).title + ' from ' + locLabel(loc) + '. Undo is on the Scan tab.');
   pushOps([{ t: 'item', loc, tuc, v: -nowSec() }, evOp('REMOVE', loc, tuc, '')]);
 }
 function undo() {
@@ -1049,7 +1065,7 @@ function onScan(raw) {
   if (!$('layModal').hidden) { toast('Tap Done on the list of layouts first.'); return signal('bad'); }
   if (!$('mainModal').hidden) closeMain();
   if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); scanLoc(p); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
-  if (S.tab === 'find') { $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = (p.kind === 'loc' && p.code && S.codes.get(p.code)) || ''; S.qKey = ''; signal('tick'); return renderFind(); }
+  if (S.tab === 'find') { sureEnd(false); $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = (p.kind === 'loc' && p.code && S.codes.get(p.code)) || ''; S.qKey = ''; signal('tick'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
   if (p.kind === 'loc') return scanLoc(p);
   if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product barcode or a location label.' }; signal('bad'); return render(); }
@@ -1098,8 +1114,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter') { if (keyBuf) { e.preventDefault(); const v = keyBuf; keyBuf = ''; clearTimeout(keyT); onScan(v); } return; }
   if (e.key.length === 1) { keyBuf += e.key; clearTimeout(keyT); keyT = setTimeout(() => { const v = keyBuf; keyBuf = ''; if (v.length >= 6) onScan(v); }, 450); }
 });
-$('q').addEventListener('input', () => { S.q = $('q').value.trim(); S.qMain = ''; S.qKey = ''; renderFind(); freshen(); });
-$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } const v = $('q').value.trim(); if (v !== S.q) { S.qMain = ''; S.qKey = ''; } S.q = v; renderFind(); $('q').select(); } });
+$('q').addEventListener('input', () => { sureEnd(false); S.q = $('q').value.trim(); S.qMain = ''; S.qKey = ''; renderFind(); freshen(); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sureEnd(false); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } const v = $('q').value.trim(); if (v !== S.q) { S.qMain = ''; S.qKey = ''; } S.q = v; renderFind(); $('q').select(); } });
 
 /* ---------- sound and flash ---------- */
 let actx = null;
@@ -1412,7 +1428,17 @@ function shopFindHTML(f) {
   }
   return h;
 }
+// While a Remove on the Find tab is asking "Sure?", the list is left as it is: a redraw would forget the question, and
+// could slide another line under the finger. What came in meanwhile is drawn when the question ends.
+let sureUntil = 0, sureOwed = false, sureT = null;
+function sureEnd(redraw) {
+  clearTimeout(sureT); sureUntil = 0;
+  for (const b of document.querySelectorAll('[data-sure]')) { delete b.dataset.sure; b.textContent = 'Remove'; }
+  if (redraw && sureOwed && S.tab === 'find') renderFind();
+}
 function renderFind() {
+  if (Date.now() < sureUntil) { sureOwed = true; return; }
+  sureOwed = false;
   const q = S.q, out = $('findOut');
   if (!q) { out.innerHTML = allLocationsHTML(); return; }
   if (S.qKey) { out.innerHTML = locationHTML(S.qKey); return; }   // a place opened by name, which a typed search could not spell
@@ -1490,17 +1516,18 @@ function renderSetup() {
   else { lst.dataset.s = 'wait'; lst.textContent = lm && lm.problem ? lm.problem : lm && lm.at ? 'The TUC tab has no usable rows yet.' : 'No product list loaded yet.'; }
   $('linesBtn').disabled = !linked() || S.linesBusy;
   $('verText').hidden = S.ver == null;
-  $('verText').textContent = S.ver == null ? '' : 'Sheet script: version ' + S.ver + '. This page: version ' + PAGE_FOR + '.' + (S.ver > PAGE_FOR ? ' The Sheet has been updated since this page was opened. Close this page and open it again.' : S.ver < PAGE_FOR ? ' The Sheet\'s script is older than this page. Paste in the new Code.gs, then Deploy, Manage deployments, the pencil, New version.' : '');
+  $('verText').textContent = S.ver == null ? '' : 'Sheet script: version ' + S.ver + '. This page: version ' + PAGE_FOR + '.' + (S.ver > PAGE_FOR ? ' The Sheet has been updated since this page was opened. Close this page and open it again.' : S.ver < PAGE_FOR ? ' The Sheet\'s script is older than this page. Paste in the new Code.gs, save it, then Deploy, Manage deployments, the pencil, New version, Deploy.' : '');
   const oldZ = S.ver != null && S.ver < 9; $('zonesStatus').hidden = !oldZ;
-  $('zonesStatus').textContent = oldZ ? 'The Sheet\'s script is version ' + S.ver + ', which is older than this page, so zones, Pallet, Cage and layouts are not there yet. Paste in the new Code.gs, then Deploy, Manage deployments, the pencil, New version.' : '';
+  $('zonesStatus').textContent = oldZ ? 'The Sheet\'s script is version ' + S.ver + ', which is older than this page, so zones, Pallet, Cage and layouts are not there yet. Paste in the new Code.gs, save it, then Deploy, Manage deployments, the pencil, New version, Deploy.' : '';
   const ms = $('mainsStatus');
   ms.dataset.s = S.oldScript ? 'bad' : 'ok';
-  ms.textContent = S.oldScript ? 'The Sheet script is an older version, so main locations are not saved yet. Paste in the new Code.gs, then Deploy, Manage deployments, the pencil, New version.' : S.mains.map(m => m + (S.codeOf.has(m) ? ' (' + S.codeOf.get(m) + ')' : '')).join(', ') + '.' + (S.codeOf.size ? ' The code in brackets is what a bay label carries for that main location.' : '');
+  ms.textContent = S.oldScript ? 'The Sheet script is an older version, so main locations are not saved yet. Paste in the new Code.gs, save it, then Deploy, Manage deployments, the pencil, New version, Deploy.' : S.mains.map(m => m + (S.codeOf.has(m) ? ' (' + S.codeOf.get(m) + ')' : '')).join(', ') + '.' + (S.codeOf.size ? ' The code in brackets is what a bay label carries for that main location.' : '');
   const oddCodes = S.oldScript ? [] : S.mains.filter(m => { const k = ({ SHOP: 'shop', LKUP: 'lkup', BEER: 'beer', WHSE: 'whse' })[S.codeOf.get(m)]; return k && k !== mainKind(m); });
   if (oddCodes.length) { ms.dataset.s = 'bad'; ms.textContent += ' Check the Code column of the Main Locations tab: ' + oddCodes.map(m => m + ' has the code ' + S.codeOf.get(m)).join(', ') + '. A bay label with that code sets that main location.'; }
   $('homeText').textContent = IN_GOOGLE ? 'In Safari tap the Share button and choose Add to Home Screen. The icon opens this page. If Google asks, sign in with your work account.' : 'Connect to the Sheet first. Then in Safari tap the Share button and choose Add to Home Screen. The icon opens the scanner full screen, already connected.';
   $('homePanel').hidden = !!(window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
 }
+let errWas = false;
 function renderChip() {
   const n = S.pending.length, c = $('saveChip'); let s = 'ok', t = 'Saved';
   if (!linked()) { s = 'wait'; t = n ? n + ' on this phone' : 'Not connected'; }
@@ -1508,6 +1535,11 @@ function renderChip() {
   else if (n) { s = 'busy'; t = 'Saving ' + n; }
   else if (!S.snap.at) { s = 'busy'; t = 'Connecting'; }
   c.dataset.s = s; $('saveChipText').textContent = t;
+  const eb = $('errBar'), told = linked() && S.syncErr && S.syncErr.kind === 'script' && S.tab !== 'setup';
+  eb.hidden = !told;
+  if (told) eb.textContent = 'Not saving: the Sheet reports a problem. Scans are kept on this phone. Tap here to see why.';
+  const errOn = !!(linked() && S.syncErr && S.syncErr.kind === 'script');
+  if (errOn !== errWas) { errWas = errOn; if (errOn && S.tab === 'scan') setTimeout(showLast, 0); }
 }
 function render() { renderChip(); $('brand').textContent = S.tab === 'scan' ? 'Scanning products into locations:' : 'Reserve Scanner'; if (S.tab === 'scan') renderScan(); else if (S.tab === 'find') renderFind(); else renderSetup(); }
 function setTab(tab) {
@@ -1524,17 +1556,19 @@ function setTab(tab) {
 // same spot a moment later would then land on a key the person never looked at (a double tap on Aisle 7 used to
 // pick Shipper as well). So when a tap has changed what lies under it, another key at that spot is ignored for a moment.
 const keyOf = el => { const b = el && el.closest ? el.closest('[data-act]') : null; return b ? Object.entries(b.dataset).join('|') + '|' + b.textContent : ''; };
-let tapWas = null, undoAt = 0;
+let tapWas = null, undoAt = 0, mainDrawnAt = 0;
 document.addEventListener('click', e => {
   unlockAudio();
   const b = e.target.closest('[data-act]');
   if (!b) { if (S.tab === 'scan' && !e.target.closest('input,a,button,select,label,textarea')) focusScan(); return; }
   const a = b.dataset.act, tapKey = keyOf(b), tapAt = Date.now();
+  if (a !== 'remove' && sureUntil) sureEnd(true);
   if (tapWas && tapKey !== tapWas.k && tapAt - tapWas.t < 400 && Math.hypot(e.clientX - tapWas.x, e.clientY - tapWas.y) < 30) return focusScan();
   if (e.detail && tapAt - scanAt < 500) { toast('That tap came too soon after the scan. Tap again.'); signal('bad'); return focusScan(); }   // a tap made as a scan came in
   if (a === 'tab') setTab(b.dataset.tab);
   else if (a === 'pad') openPad();
   else if (a === 'mainpick') openMain(null);
+  else if (a === 'mainset' && (tapAt - mainDrawnAt < 700 || (!S.mains.includes(b.dataset.main) && !(S.mainPicked && b.dataset.main === S.main)))) { openMain(S.wantLoc); toast('The list of main locations has just changed. Choose again.'); }
   else if (a === 'mainset') { const want = S.wantLoc; closeMain(); setMain(b.dataset.main); if (want) goLoc(want.base, want.level); focusScan(); }
   else if (a === 'mainnone') { closeMain(); clearMain(); focusScan(); }
   else if (a === 'shopzone' || a === 'shopplace' || a === 'shopnum' || a === 'shopback' || a === 'shopopen' || a === 'shoppos') { shopTap(a, b.dataset.v); focusScan(); }
@@ -1549,8 +1583,9 @@ document.addEventListener('click', e => {
   else if (a === 'type') { setType(b.dataset.key, b.dataset.type); signal('tick'); }
   else if (a === 'undo') { if (!e.detail || tapAt - undoAt >= 400) { undoAt = tapAt; undo(); } focusScan(); }   // a double tap takes back one scan, not two
   else if (a === 'remove') {
-    if (S.tab !== 'find' || b.dataset.sure) doRemove(b.dataset.loc, b.dataset.tuc);
-    else { b.dataset.sure = '1'; b.textContent = 'Sure?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Remove'; } }, 4000); }
+    if (S.tab !== 'find') doRemove(b.dataset.loc, b.dataset.tuc);
+    else if (b.dataset.sure && Date.now() < sureUntil) { sureEnd(false); doRemove(b.dataset.loc, b.dataset.tuc); if (sureOwed) renderFind(); }
+    else { sureEnd(false); b.dataset.sure = '1'; b.textContent = 'Sure?'; sureUntil = Date.now() + 4000; sureT = setTimeout(sureEnd, 4000, true); }
   }
   else if (a === 'ask-move') { const k = S.ask; closeAsk(); if (k && !k.pick) { doMove(b.dataset.from, k.here, k.tuc, k.via); showLast(); } }
   else if (a === 'ask-also') { const k = S.ask; closeAsk(); if (k && !k.pick) { doAdd(k.here, k.tuc, 'also in ' + k.others.map(o => noteLoc(o, splitLoc(k.here).main)).join(', '), k.via); showLast(); } }
@@ -1675,7 +1710,12 @@ const sendable = o => o.t !== 'zone' || sheetV() >= 9;
 function scheduleSync(ms) { clearTimeout(syncT); syncT = setTimeout(() => sync(), ms); }
 // The Find tab answers from the last reading of the Sheet. When that is over a minute old it is read again (not while a
 // call is out, and not after a failed one: those are retried on their own).
-function freshen() { if (linked() && !S.syncing && !S.syncErr && S.snap.at && Date.now() - S.snap.at > 60000) scheduleSync(300); }
+let errTryAt = 0;
+function freshen() {
+  if (!linked() || S.syncing) return;
+  if (S.syncErr) { if (S.syncErr.kind === 'script' && Date.now() - errTryAt > 15000) { errTryAt = Date.now(); scheduleSync(300); } return; }   // a problem in the Sheet: asked again as Find is used, but not at every key
+  if (S.snap.at && Date.now() - S.snap.at > 60000) scheduleSync(300);
+}
 async function sync(opts) {
   if (opts && opts.lines) wantLines = true;
   if (!linked()) { S.linesBusy = false; return render(); }
@@ -1693,7 +1733,7 @@ async function sync(opts) {
     try { data = JSON.parse(text); } catch { }
     if (!data || typeof data !== 'object') throw { kind: /<html|<!doctype/i.test(text) ? 'html' : 'bad' };
     if (!data.ok) throw /lock timeout/i.test(String(data.error || '')) ? { kind: 'timeout' } : { kind: 'script', message: String(data.error || '') };   // busy with another phone: not a fault, it tries again
-    const ver = +data.version || 0;
+    const ver = +data.version || 0; let mainsNew = false;
     // If the script that answered is older than the one the call was written for, it threw away the scans whose
     // location it does not know: keep those, to go again in a form it takes.
     const lost = o => { if (o.t === 'zone') return ver < 9; if (o.t !== 'item') return false; const x = splitLoc(wireCode(splitLoc(o.loc) || {}, sentV) || ''); return !!x && wireCode(x, ver) !== x.code; };
@@ -1703,13 +1743,17 @@ async function sync(opts) {
     S.oldScript = !Array.isArray(data.mains);
     S.ver = ver; S.verSeen = ver; ls.set('rs.ver', ver);
     if (ver > PAGE_FOR && !S.staleTold) { S.staleTold = true; toast('The Sheet has been updated. Close this page and open it again.'); }
-    if (data.zoneProblem) toast('A layout was not saved. The Sheet said: ' + String(data.zoneProblem).slice(0, 120));
-    { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { S.mains = a; ls.set('rs.mains', a); if (!S.mainPicked && !a.includes(S.main)) S.main = a[0]; } }
+    if (data.zoneProblem) { if (S.layZone && batch.some(o => o.t === 'zone' && o.loc === S.layZone)) S.layProblem = String(data.zoneProblem).slice(0, 200); toast('A layout was not saved. The Sheet said: ' + String(data.zoneProblem).slice(0, 120)); }
+    { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { mainsNew = a.length !== S.mains.length || a.some((m, i) => m !== S.mains[i]); S.mains = a; ls.set('rs.mains', a); if (!S.mainPicked && !a.includes(S.main)) S.main = a[0]; } }
     if (Array.isArray(data.codes)) { setCodes(data.codes); ls.set('rs.codes', data.codes.slice(0, 60)); }
+    const followed = followMain();
+    // an open list of main locations shows the Sheet's list as it now is
+    if ((mainsNew || followed) && !$('mainModal').hidden && $('mainTitle').textContent !== 'Choose promo name') { openMain(S.wantLoc); mainDrawnAt = Date.now(); }
     setPromos(ver >= 8 ? data.promos : []); ls.set('rs.promos', S.promos);
     setZones(ver >= 9 ? data.zones : []); ls.set('rs.zones', S.zoneSnap);
     derive(); checkZone();
     checkShop();
+    if ((data.zoneProblem || followed) && !$('layModal').hidden) renderLay();
     if (S.last && S.last.wait && S.cur) S.last = { k: 'loc', status: 'Ready to scan', title: locLabel(curKey()), sub: 'The Sheet has answered. Scan the product again.' };
     if (data.sheet && typeof data.sheet === 'object') { S.sheetInfo = { name: String(data.sheet.name || ''), url: String(data.sheet.url || '') }; ls.set('rs.sheet', S.sheetInfo); }
     if (data.lines && Array.isArray(data.lines.rows)) {
