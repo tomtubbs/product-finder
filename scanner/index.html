@@ -173,6 +173,7 @@ a.btn{text-decoration:none;display:inline-block}
 .tabs{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);background:var(--surface);padding-bottom:env(safe-area-inset-bottom, 0px)}
 .tabs button{padding:13px 1px 9px;font-weight:600;font-size:15px;color:var(--muted);border:3px solid transparent;margin-top:-1px}
 .tabs button[aria-selected="true"]{color:var(--ink);border-color:var(--plate-shade)}
+.tabs[data-look="1"]{grid-template-columns:repeat(2,1fr)}
 
 /* overlays */
 .flash{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:40}
@@ -221,7 +222,7 @@ a.btn{text-decoration:none;display:inline-block}
 .plate .keys button[aria-pressed="true"]{background:#fff;color:var(--plate-ink);border-color:var(--plate-ink);box-shadow:inset 0 0 0 2px var(--plate-ink)}
 .errbar{display:block;width:100%;border:0;text-align:left;background:var(--bad-bg);color:var(--bad);font:600 14px/1.3 var(--body);padding:8px 16px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom, 0px));z-index:35;background:var(--ink);color:var(--bg);
-  border-radius:999px;padding:10px 18px;font-weight:600;font-size:15px;max-width:calc(100% - 32px);text-align:center}
+  border-radius:20px;padding:10px 18px;font-weight:600;font-size:15px;width:max-content;max-width:calc(100% - 32px);text-align:center}
 </style>
 </head>
 <body>
@@ -297,6 +298,8 @@ a.btn{text-decoration:none;display:inline-block}
         <div class="status" id="saveStatus" data-s="wait">Not connected yet</div>
         <p id="saveHelp"></p>
         <p class="sub" id="verText" hidden></p>
+        <p class="sub" id="whoText" hidden></p>
+        <div id="heldBox" hidden style="display:grid;gap:8px"><p class="sub" id="heldText"></p><div class="btnrow"><button class="btn ghost" id="heldBtn" data-act="drop-held">Discard them</button></div></div>
         <div class="btnrow">
           <button class="btn" id="syncBtn" data-act="sync-now">Sync now</button>
           <a class="btn ghost" id="sheetLink" target="_blank" rel="noopener" hidden>Open the Sheet</a>
@@ -310,12 +313,12 @@ a.btn{text-decoration:none;display:inline-block}
           </div>
         </div>
       </div>
-      <div class="panel">
+      <div class="panel" data-ed="1">
         <h2>Main locations</h2>
         <div class="status" id="mainsStatus" data-s="ok"></div>
         <p>The list comes from the Sheet's Main Locations tab, one name per row under the heading Main Locations. Nothing is chosen when the scanner opens. Scans saved before main locations existed belong to the first one. Add a row there, then tap Sync now, and it appears in the picker on the Scan tab.</p>
       </div>
-      <div class="panel">
+      <div class="panel" data-ed="1">
         <h2>Zones and layouts</h2>
         <div class="status" id="zonesStatus" data-s="bad" hidden></div>
         <p>The warehouse and the lockup are worked by zone. The Sheet's Zones tab has one row for each zone: its main location, its number, Bottom and top or Bottom only under Shelves, and then the layouts kept there, one to a cell from column D across. Change it there, then tap Sync now. Layouts can also be added on the Scan tab: choose a zone, then tap Layouts in zone on the yellow plate.</p>
@@ -406,7 +409,7 @@ const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf', PAL: 'Pallet', CAG: 'Cag
 // locations existed belong to it.
 const DEFAULT_MAIN = 'Ambient Warehouse';
 // The version of the Sheet's script this page was written for.
-const PAGE_FOR = 11;
+const PAGE_FOR = 12;
 const cleanMain = v => String(v ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, 40);
 const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2, PAL: 3, CAG: 4, STK: 5, SHP: 6, FPU: 7, PRO: 8, PLN: 9 };
 
@@ -442,6 +445,19 @@ const S = {
 S.main = cleanMain(ls.get('rs.main', '')) || S.mains[0];
 // The version the Sheet's script last answered with, on any visit.
 S.verSeen = +ls.get('rs.ver', 0) || 0;
+// Whether this person may scan in, remove and change layouts. The Sheet's script decides (version 12): it knows who is
+// signed in, and takes changes only from the person who set the scanner up and from anyone listed in the Sheet's
+// Who can scan tab. Everyone else gets the Find tab only. What the Sheet last said is kept, so the phone of someone
+// who may scan still scans with no signal. Until the Sheet has said, a phone that has used the scanner before goes on
+// as it was, and a new one starts on Find. The script refuses changes from anyone else whatever this page shows.
+// Opened from the Sheet's own link, the script says so as it hands the page over (window.__RS_BOOT__), so the right tabs
+// are there from the first moment whatever this phone remembers. A phone with changes waiting has scanned before.
+const BOOT = (() => { const b = window.__RS_BOOT__; return b && typeof b === 'object' && typeof b.can === 'boolean' && +b.v >= 12 ? b : null; })();
+{ const c = BOOT ? BOOT.can : ls.get('rs.can', null), known = c === true || c === false, p = ls.get('rs.pending', null);
+  S.can = known ? c : !(IN_GOOGLE || S.cfg) || S.verSeen > 0 || S.snap.at > 0 || Array.isArray(ls.get('rs.mains', null)) || (Array.isArray(p) && p.length > 0); S.canGuess = !known; }
+S.who = String((BOOT ? BOOT.who : ls.get('rs.who', '')) || '').slice(0, 120); S.canInfo = null; S.blind = !!(BOOT && BOOT.blind === true);
+const canWas = ls.get('rs.can', null);   // what this phone was last told, before the script's word replaces it
+if (BOOT) { ls.set('rs.can', BOOT.can); ls.set('rs.who', S.who); }
 // A bay label can carry its main location's code (LOC-LKUP-B6), so one scan sets both. The codes come from the Sheet.
 const cleanCode = v => { const c = String(v ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 16); return c.length >= 2 ? c : ''; };
 function setCodes(list) { S.codes = new Map(); S.codeOf = new Map(); for (const r of Array.isArray(list) ? list : []) { const n = cleanMain(r && r[0]), c = cleanCode(r && r[1]); if (n && c && !S.codes.has(c)) { S.codes.set(c, n); S.codeOf.set(n, c); } } }
@@ -724,7 +740,7 @@ function derive() {
   for (const r of S.snap.stock) if (Array.isArray(r)) put(String(r[0]) + '@' + cleanMain(r[3]), String(r[1]), +r[2] || 0);
   if (Array.isArray(S.snap.types)) { for (const t of S.snap.types) if (Array.isArray(t)) setType(String(t[1]) + '@' + cleanMain(t[0]), t[2]); }
   else for (const b in S.snap.types) setType(b, S.snap.types[b]);
-  for (const op of S.pending) {
+  for (const op of S.can ? S.pending : []) {
     if (op.t === 'item') put(String(op.loc), String(op.tuc), op.v);
     else if (op.t === 'type') setType(String(op.loc), op.type);
   }
@@ -736,7 +752,7 @@ function derive() {
   S.stock = stock; S.byTuc = byTuc; S.types = types;
   const zones = new Map(), lay = new Map();
   for (const z of S.zoneSnap) zones.set(z[0] + '|' + z[1], { main: z[0], n: z[1], only: !!z[2], layouts: z[3] });
-  for (const op of S.pending) {
+  for (const op of S.can ? S.pending : []) {
     if (op.t !== 'zone') continue;
     const s = splitLoc(op.loc), m = s ? /^Z([1-9]\d{0,3})$/.exec(s.base) : null; if (!m) continue;
     const k = s.main + '|' + +m[1], z = zones.get(k) || { main: s.main, n: +m[1], only: false, layouts: [] };
@@ -748,7 +764,45 @@ function derive() {
   for (const z of Array.from(zones.values()).sort((a, b) => cmpMain(a.main, b.main) || a.n - b.n)) for (const name of z.layouts) { const k = name.toLowerCase(); let e = lay.get(k); if (!e) { e = { name, zones: [] }; lay.set(k, e); } e.zones.push(z); }
   S.zones = zones; S.layouts = lay;
 }
-function pushOps(ops) { S.pending.push(...ops); savePending(); derive(); render(); scheduleSync(250); }
+function pushOps(ops) {
+  if (!S.can) { toast('Scanning in and removing are switched off for you.'); return; }
+  S.pending.push(...ops); savePending(); ls.set('rs.pwho', S.who); derive(); render(); scheduleSync(250);
+}
+// How many changes wait on this phone unsent because the Sheet takes none from this person. A scan is two entries
+// (the change and its History line): it counts once.
+const heldAll = () => S.pending.filter(o => o.t !== 'ev').length || S.pending.length;
+const heldN = () => S.can || S.canGuess ? 0 : heldAll();
+// The Scan tab, and everything that changes what is logged, is only there for someone who may change it.
+let touched = false;
+function applyCan() {
+  const nav = document.querySelector('.tabs'), scanTab = nav.querySelector('[data-tab="scan"]');
+  scanTab.hidden = !S.can; if (S.can) delete nav.dataset.look; else nav.dataset.look = '1';
+  for (const p of document.querySelectorAll('[data-ed]')) p.hidden = !S.can;
+  let closed = false;
+  if (!S.can) {
+    if (S.ask) { closeAsk(); closed = true; }
+    if (!$('padModal').hidden) closePad();
+    if (!$('mainModal').hidden) closeMain();
+    if (!$('layModal').hidden) closeLay();
+    S.undo = [];
+    if (S.tab === 'scan') { setTab('find'); return closed; }
+  }
+  render(); return closed;
+}
+// What the Sheet said about this person. d is its answer.
+function setCan(v, d) {
+  const was = S.can, guess = S.canGuess;
+  S.can = v; S.canGuess = false; ls.set('rs.can', v);
+  S.who = d && typeof d.who === 'string' ? d.who.slice(0, 120) : ''; ls.set('rs.who', S.who);
+  S.canInfo = v && d && 'owner' in d ? { owner: d.owner === true, everyone: d.everyone === true, others: +d.others || 0, unread: +d.unread || 0 } : null;
+  S.blind = !!(d && d.blind === true);
+  if (v === was) return;
+  sureEnd(false);
+  const held = S.pending.length ? heldAll() : 0, closed = applyCan();
+  if (!v) toast((held ? 'Scanning in is switched off for you. ' + plural(held, 'change') + ' on this phone ' + (held === 1 ? 'was' : 'were') + ' NOT saved. See the Setup tab.' : 'Scanning in and removing are switched off for you. You can still look things up here.') + (closed ? ' The last scan was not logged.' : ''));
+  else if (guess) { if (S.tab === 'find' && !S.q && !touched) setTab('scan'); else toast('You can now scan in and remove.'); }
+  else toast('You can now scan in and remove.' + (held ? ' ' + plural(held, 'change') + ' kept on this phone ' + (held === 1 ? 'is' : 'are') + ' being saved.' : ''));
+}
 const evOp = (a, loc, tuc, note) => ({ t: 'ev', ev: { id: newId(), ts: Date.now(), a, loc, tuc, note: note || '' } });
 
 function setLoc(base, level, quiet) {
@@ -1065,7 +1119,9 @@ function onScan(raw) {
   if (!$('layModal').hidden) { toast('Tap Done on the list of layouts first.'); return signal('bad'); }
   if (!$('mainModal').hidden) closeMain();
   if (!$('padModal').hidden) { if (p.kind === 'loc') { closePad(); scanLoc(p); } else { toast('Pick or scan a location first.'); signal('bad'); } return; }
-  if (S.tab === 'find') { sureEnd(false); $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = (p.kind === 'loc' && p.code && S.codes.get(p.code)) || ''; S.qKey = ''; signal('tick'); return renderFind(); }
+  if (!S.can && S.canGuess) { toast(S.syncErr ? 'Not logged. This phone cannot reach the Sheet yet, so it does not know whether you can scan in.' : 'Not logged. Still checking with the Sheet. Scan again in a moment.'); return signal('bad'); }
+  if (!S.can && S.tab !== 'find') setTab('find');
+  if (S.tab === 'find') { sureEnd(false); $('q').value = p.kind === 'loc' ? p.base : p.kind === 'tuc' ? p.tuc : p.raw; S.q = $('q').value; S.qMain = (p.kind === 'loc' && p.code && S.codes.get(p.code)) || ''; S.qKey = ''; signal('tick'); if (heldN()) toast('Looked up, not logged. Scanning in is switched off on this phone: see the Setup tab.'); return renderFind(); }
   if (S.tab !== 'scan') setTab('scan');
   if (p.kind === 'loc') return scanLoc(p);
   if (p.kind === 'bad') { S.last = { k: 'bad', status: 'Not recognised', title: p.raw.slice(0, 24), sub: 'That is not a product barcode or a location label.' }; signal('bad'); return render(); }
@@ -1114,7 +1170,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter') { if (keyBuf) { e.preventDefault(); const v = keyBuf; keyBuf = ''; clearTimeout(keyT); onScan(v); } return; }
   if (e.key.length === 1) { keyBuf += e.key; clearTimeout(keyT); keyT = setTimeout(() => { const v = keyBuf; keyBuf = ''; if (v.length >= 6) onScan(v); }, 450); }
 });
-$('q').addEventListener('input', () => { sureEnd(false); S.q = $('q').value.trim(); S.qMain = ''; S.qKey = ''; renderFind(); freshen(); });
+$('q').addEventListener('input', () => { touched = true; sureEnd(false); S.q = $('q').value.trim(); S.qMain = ''; S.qKey = ''; renderFind(); freshen(); });
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sureEnd(false); const p = parseScan($('q').value); if (p && p.kind === 'tuc') { $('q').value = p.tuc; } const v = $('q').value.trim(); if (v !== S.q) { S.qMain = ''; S.qKey = ''; } S.q = v; renderFind(); $('q').select(); } });
 
 /* ---------- sound and flash ---------- */
@@ -1156,7 +1212,7 @@ function itemHTML(loc, tuc, ts) {
   const p = product(tuc), noList = !S.lines.size;
   return '<li class="item"><div class="item-line' + (p ? '' : ' none') + '">' + esc(p ? p.line : noList ? 'TUC' : 'No line') + '</div>' +
     '<div class="item-main"><div class="item-desc">' + esc(p ? p.desc : noList ? 'Line number appears once the product list is loaded' : 'Not in the product list') + '</div><div class="item-meta">' + esc(tuc) + ' · ' + esc(fmtShort(ts * 1000)) + '</div></div>' +
-    '<button class="xbtn" data-act="remove" data-loc="' + esc(loc) + '" data-tuc="' + esc(tuc) + '" aria-label="Remove ' + esc(p ? p.line : tuc) + ' from ' + esc(locLabel(loc)) + '">Remove</button></li>';
+    (S.can ? '<button class="xbtn" data-act="remove" data-loc="' + esc(loc) + '" data-tuc="' + esc(tuc) + '" aria-label="Remove ' + esc(p ? p.line : tuc) + ' from ' + esc(locLabel(loc)) + '">Remove</button>' : '') + '</li>';
 }
 const sortedItems = loc => Array.from(S.stock.get(loc) || []).sort((a, b) => b[1] - a[1]);
 const shopKey = (act, v, text, on, cls) => '<button data-act="' + act + '" data-v="' + v + '" aria-pressed="' + !!on + '"' + (cls ? ' class="' + cls + '"' : '') + '><span>' + esc(text) + '</span></button>';
@@ -1281,7 +1337,7 @@ function locationHTML(baseKey) {
   const s = splitLoc(baseKey), ty = typeOf(s.baseKey), shop = isShop(s.main), name = baseLabel(s.base, s.main);
   const zk = zoneKind(s.main), zp = zk ? zoneParts(s.base, zk) : null, zone = zp && zp.where === 'Z' ? zoneAt(s.main, zp.num) : null;
   let h = '<div class="card"><div class="lvl" style="margin:0">' + esc(s.main) + '</div><div class="card-head" style="justify-content:space-between;align-items:center"><div class="loc-title">' + esc(name) + '</div>' +
-    (shop || zp ? '' : '<div class="seg small" role="group" aria-label="What is on the floor here" style="min-width:150px"><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="cage" aria-pressed="' + (ty === 'cage') + '">Cage</button><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="pallet" aria-pressed="' + (ty === 'pallet') + '">Pallet</button></div>') + '</div>';
+    (shop || zp || !S.can ? '' : '<div class="seg small" role="group" aria-label="What is on the floor here" style="min-width:150px"><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="cage" aria-pressed="' + (ty === 'cage') + '">Cage</button><button data-act="type" data-key="' + esc(s.baseKey) + '" data-type="pallet" aria-pressed="' + (ty === 'pallet') + '">Pallet</button></div>') + '</div>';
   if (zp && zp.where === 'Z' && sheetV() >= 9) h += '<div class="lvl">Layouts kept here</div><div class="sub">' + (zone && zone.layouts.length ? esc(zone.layouts.join(', ')) : 'None listed yet.') + '</div>';
   // Every part of the bay that holds something. A bay that is only a code always shows its floor level too.
   let shown = 0;
@@ -1296,7 +1352,7 @@ function locationHTML(baseKey) {
   if (!shown) h += '<div class="sub">Nothing logged here.</div>';
   // On the shop floor a location is chosen on the plate, or scanned from a label. A typed code that is not a place
   // there and holds nothing is not offered as somewhere to scan into.
-  h += (shop && !shopParts(s.base) && !shown ? '' : '<button class="btn wide" data-act="scaninto" data-key="' + esc(s.baseKey) + '">Scan into ' + esc(name) + '</button>') + '</div>';
+  h += (!S.can || (shop && !shopParts(s.base) && !shown) ? '' : '<button class="btn wide" data-act="scaninto" data-key="' + esc(s.baseKey) + '">Scan into ' + esc(name) + '</button>') + '</div>';
   return h;
 }
 // Ready-made searches of the shop floor, for people who only ever look things up.
@@ -1308,7 +1364,7 @@ function shopChips() {
 function layoutChips() { return S.layouts.size ? '<div class="aisle"><h3>Search by layout</h3><div class="locgrid"><button class="locchip" data-act="qset" data-q="Layouts"><b>All layouts</b><span>' + S.layouts.size + '</span></button></div></div>' : ''; }
 function allLocationsHTML() {
   if (!S.stock.size && !S.snap.at && linked()) return '<div class="empty">' + (S.syncErr ? esc(errText(S.syncErr)) : 'Reading the Sheet\u2026 what is logged will appear here in a moment.') + '</div>';
-  if (!S.stock.size) return '<div class="empty">Nothing is logged yet. Once you scan products into locations, every location appears here with a count, and you can search by line number, TUC, description or location.</div>' + shopChips() + layoutChips();
+  if (!S.stock.size) return '<div class="empty">Nothing is logged yet. Once ' + (S.can ? 'you scan products into locations' : 'products have been scanned into locations') + ', every location appears here with a count, and you can search by line number, TUC, description or location.</div>' + shopChips() + layoutChips();
   const per = new Map(); let total = 0, nb = 0;
   for (const [loc, m] of S.stock) { const s = splitLoc(loc); if (!s) continue; total += m.size; let a = per.get(s.main); if (!a) { a = new Map(); per.set(s.main, a); } a.set(s.baseKey, (a.get(s.baseKey) || 0) + m.size); }
   for (const a of per.values()) nb += a.size;
@@ -1481,6 +1537,10 @@ function renderFind() {
 }
 function errText(e) {
   if (!e) return '';
+  // the script uses something its owner has not yet allowed (version 12 reads who is signed in)
+  if (e.kind === 'auth' && /authori[sz]ation is (required|needed)/i.test(String(e.message || ''))) return 'Google would not let this phone reach the Sheet. Close this page and open your Reserve Scanner link again, signed in to your work Google account only. If every phone says this, the Sheet\'s script needs approving by whoever set up the scanner: in Apps Script, choose scannerSync beside Run, press Run and allow what it asks for.' + (S.can ? ' Scans on this phone are kept.' : '');
+  if (!S.can && e.kind === 'auth') return 'Google wants you to sign in again. Close this page and open your Reserve Scanner link again.';
+  if (!S.can && e.kind === 'net' && IN_GOOGLE) return (navigator.onLine === false ? 'No connection.' : 'Could not reach the Sheet. It will keep trying.') + ' What is shown is from the last time the Sheet was read.';
   if (e.kind === 'auth') return 'Google wants you to sign in again. Close this page and open your Reserve Scanner link again. Scans on this phone are kept.';
   if (e.kind === 'net' && IN_GOOGLE) return navigator.onLine === false ? 'No connection. Scans are kept on this phone and will save when you are back in range.' : 'Could not reach the Sheet. Scans are kept on this phone and it will keep trying.';
   if (e.kind === 'net') return navigator.onLine === false
@@ -1492,13 +1552,14 @@ function errText(e) {
   return 'The Sheet sent back something this page could not read. It will try again.';
 }
 function renderSetup() {
-  const n = S.pending.length, st = $('saveStatus'), waiting = n + (n === 1 ? ' scan change is' : ' scan changes are') + ' waiting on this phone.';
+  const n = S.can ? S.pending.length : 0, st = $('saveStatus'), waiting = n + (n === 1 ? ' scan change is' : ' scan changes are') + ' waiting on this phone.';
   let s, msg, help = '';
   if (!linked()) { s = 'wait'; msg = 'Not connected to a Sheet yet.' + (n ? ' ' + waiting : ''); help = 'Scanning works straight away and is kept on this phone. If your Sheet\'s web app is limited to people in your organisation, open that web app link instead: it runs this same scanner inside Google. This page can only save to a web app whose access is set to Anyone.'; }
   else if (S.syncErr) { s = S.syncErr.kind === 'net' || S.syncErr.kind === 'timeout' ? 'wait' : 'bad'; msg = errText(S.syncErr) + (n ? ' ' + waiting : ''); }
   else if (S.syncing) { s = 'busy'; msg = n ? 'Saving ' + n + (n === 1 ? ' change…' : ' changes…') : 'Checking the Sheet…'; }
   else if (n) { s = 'wait'; msg = waiting; }
   else if (!S.snap.at) { s = 'busy'; msg = 'Connecting…'; }
+  else if (!S.can) { s = 'ok'; msg = 'Up to date' + (S.sheetInfo && S.sheetInfo.name ? ' with ' + S.sheetInfo.name : '') + '. Last checked ' + fmtShort(S.snap.at) + '.'; }
   else { s = 'ok'; msg = 'Everything is saved' + (S.sheetInfo && S.sheetInfo.name ? ' in ' + S.sheetInfo.name : '') + '. Last checked ' + fmtShort(S.snap.at) + '.'; }
   if (S.storeFail) { s = 'bad'; msg += ' This browser is blocking on-device storage, so unsaved scans would be lost if the page closes.'; }
   st.dataset.s = s; st.textContent = msg; $('saveHelp').textContent = help; $('saveHelp').hidden = !help;
@@ -1517,6 +1578,23 @@ function renderSetup() {
   $('linesBtn').disabled = !linked() || S.linesBusy;
   $('verText').hidden = S.ver == null;
   $('verText').textContent = S.ver == null ? '' : 'Sheet script: version ' + S.ver + '. This page: version ' + PAGE_FOR + '.' + (S.ver > PAGE_FOR ? ' The Sheet has been updated since this page was opened. Close this page and open it again.' : S.ver < PAGE_FOR ? ' The Sheet\'s script is older than this page. Paste in the new Code.gs, save it, then Deploy, Manage deployments, the pencil, New version, Deploy.' : '');
+  // who the Sheet takes this person to be, and what they may do
+  let who = '';
+  if (S.ver != null && S.ver >= 12 && linked()) {
+    const as = S.who ? 'Signed in as ' + S.who + '. ' : '', ci = S.canInfo;
+    if (S.blind && !S.can) who = as + 'The Sheet\'s script has not been allowed to see who set it up, so nobody can scan in. Whoever set up the scanner: open Apps Script, choose scannerSync beside Run, press Run and allow everything Google asks for. Find still works meanwhile.';
+    else if (S.can && ci && ci.owner) who = as + 'You can scan in and remove. ' + (ci.everyone ? 'So can everyone who opens the scanner, because the Who can scan tab of the Sheet says Everyone.' : ci.others ? 'So can the ' + plural(ci.others, 'other person', 'other people') + ' listed in the Who can scan tab of the Sheet. Everyone else gets Find only.' : 'Everyone else who opens the scanner gets Find only. To let someone else scan, type their work email in the Who can scan tab of the Sheet.') + (ci.unread && !ci.everyone ? ' ' + (ci.unread === 1 ? '1 row in that tab is not an email address, so it lets' : ci.unread + ' rows in that tab are not email addresses, so they let') + ' nobody in.' : '');
+    else if (S.can) who = as + 'You can scan in and remove.';
+    else if (S.who) who = as + 'You can look things up on the Find tab. Scanning in and removing are switched off for you. If you should be able to, ask whoever looks after the Sheet to add this email to its Who can scan tab.';
+    else who = 'The Sheet cannot tell who you are' + (IN_GOOGLE ? ', because Google gave it no email address for you' : ' from this page') + '. You can look things up on the Find tab, but scanning in and removing are switched off.' + (IN_GOOGLE ? ' Open the scanner signed in to your work Google account only. If this is your work account, tell whoever set up the scanner.' : ' To scan, open the scanner from the Sheet\'s own web app link. This page can only scan if the Who can scan tab of the Sheet says Everyone.');
+  }
+  $('whoText').hidden = !who; $('whoText').textContent = who;
+  const held = heldN(); $('heldBox').hidden = !held;
+  if (held) {
+    const pw = String(ls.get('rs.pwho', '') || ''), other = !!pw && !!S.who && pw !== S.who;   // made under another sign-in on this phone
+    $('heldText').textContent = plural(held, 'change') + ' made on this phone ' + (other ? 'while someone else was signed in ' : '') + (held === 1 ? 'has' : 'have') + ' not been saved, because scanning in and removing are switched off for you. ' + (held === 1 ? 'It is' : 'They are') + ' kept on this phone for now, and will be saved ' + (other ? 'when that person next opens the scanner here. Discard only if you are sure ' + (held === 1 ? 'it is' : 'they are') + ' not wanted.' : 'if that is switched on for you.');
+    $('heldBtn').textContent = Date.now() < heldSure ? 'Sure? Tap again to discard' : held === 1 ? 'Discard it' : 'Discard them';
+  }
   const oldZ = S.ver != null && S.ver < 9; $('zonesStatus').hidden = !oldZ;
   $('zonesStatus').textContent = oldZ ? 'The Sheet\'s script is version ' + S.ver + ', which is older than this page, so zones, Pallet, Cage and layouts are not there yet. Paste in the new Code.gs, save it, then Deploy, Manage deployments, the pencil, New version, Deploy.' : '';
   const ms = $('mainsStatus');
@@ -1529,20 +1607,22 @@ function renderSetup() {
 }
 let errWas = false;
 function renderChip() {
-  const n = S.pending.length, c = $('saveChip'); let s = 'ok', t = 'Saved';
+  const n = S.can ? S.pending.length : 0, c = $('saveChip'); let s = 'ok', t = S.can ? 'Saved' : 'Up to date';
   if (!linked()) { s = 'wait'; t = n ? n + ' on this phone' : 'Not connected'; }
-  else if (S.syncErr) { s = S.syncErr.kind === 'net' || S.syncErr.kind === 'timeout' ? 'wait' : 'bad'; t = n ? n + ' waiting' : 'Not saving'; }
+  else if (S.syncErr) { s = S.syncErr.kind === 'net' || S.syncErr.kind === 'timeout' ? 'wait' : 'bad'; t = n ? n + ' waiting' : S.can ? 'Not saving' : 'Not updating'; }
   else if (n) { s = 'busy'; t = 'Saving ' + n; }
   else if (!S.snap.at) { s = 'busy'; t = 'Connecting'; }
+  { const h = heldN(); if (h && s === 'ok') { s = 'wait'; t = h + ' not saved'; } }   // kept on this phone, and not going anywhere
   c.dataset.s = s; $('saveChipText').textContent = t;
   const eb = $('errBar'), told = linked() && S.syncErr && S.syncErr.kind === 'script' && S.tab !== 'setup';
   eb.hidden = !told;
-  if (told) eb.textContent = 'Not saving: the Sheet reports a problem. Scans are kept on this phone. Tap here to see why.';
+  if (told) eb.textContent = S.can ? 'Not saving: the Sheet reports a problem. Scans are kept on this phone. Tap here to see why.' : 'The Sheet reports a problem, so this may be out of date. Tap here to see why.';
   const errOn = !!(linked() && S.syncErr && S.syncErr.kind === 'script');
   if (errOn !== errWas) { errWas = errOn; if (errOn && S.tab === 'scan') setTimeout(showLast, 0); }
 }
 function render() { renderChip(); $('brand').textContent = S.tab === 'scan' ? 'Scanning products into locations:' : 'Reserve Scanner'; if (S.tab === 'scan') renderScan(); else if (S.tab === 'find') renderFind(); else renderSetup(); }
 function setTab(tab) {
+  if (tab === 'scan' && !S.can) tab = 'find';
   S.tab = tab;
   for (const v of ['scan', 'find', 'setup']) $('view-' + v).hidden = v !== tab;
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -1556,12 +1636,15 @@ function setTab(tab) {
 // same spot a moment later would then land on a key the person never looked at (a double tap on Aisle 7 used to
 // pick Shipper as well). So when a tap has changed what lies under it, another key at that spot is ignored for a moment.
 const keyOf = el => { const b = el && el.closest ? el.closest('[data-act]') : null; return b ? Object.entries(b.dataset).join('|') + '|' + b.textContent : ''; };
-let tapWas = null, undoAt = 0, mainDrawnAt = 0;
+let tapWas = null, undoAt = 0, mainDrawnAt = 0, heldSure = 0;
+const LOOK_ACTS = ['tab', 'qset', 'toprods', 'qclear', 'openloc', 'snd', 'sync-now', 'lines-update', 'connect', 'drop-held'];
 document.addEventListener('click', e => {
   unlockAudio();
   const b = e.target.closest('[data-act]');
   if (!b) { if (S.tab === 'scan' && !e.target.closest('input,a,button,select,label,textarea')) focusScan(); return; }
   const a = b.dataset.act, tapKey = keyOf(b), tapAt = Date.now();
+  touched = true;
+  if (!S.can && !LOOK_ACTS.includes(a)) return;   // someone who may only look things up: nothing that changes what is logged
   if (a !== 'remove' && sureUntil) sureEnd(true);
   if (tapWas && tapKey !== tapWas.k && tapAt - tapWas.t < 400 && Math.hypot(e.clientX - tapWas.x, e.clientY - tapWas.y) < 30) return focusScan();
   if (e.detail && tapAt - scanAt < 500) { toast('That tap came too soon after the scan. Tap again.'); signal('bad'); return focusScan(); }   // a tap made as a scan came in
@@ -1607,6 +1690,10 @@ document.addEventListener('click', e => {
   else if (a === 'sync-now') sync();
   else if (a === 'lines-update') { S.linesBusy = true; sync({ lines: true }); }
   else if (a === 'connect') connectFromBox();
+  else if (a === 'drop-held' && !S.can) {
+    if (tapAt < heldSure) { heldSure = 0; S.pending = []; savePending(); S.undo = []; derive(); render(); toast('Discarded.'); }
+    else { heldSure = tapAt + 4000; renderSetup(); setTimeout(() => { if (S.tab === 'setup') renderSetup(); }, 4100); }
+  }
   tapWas = e.detail && keyOf(document.elementFromPoint(e.clientX, e.clientY)) !== tapKey ? { k: tapKey, t: tapAt, x: e.clientX, y: e.clientY } : null;
 });
 
@@ -1649,6 +1736,7 @@ function setCfg(url) {
     S.sheetInfo = null; ls.set('rs.sheet', null);
     setLines([], null); idb.set('lines', null);
     S.ver = null; S.verSeen = 0; ls.set('rs.ver', 0);   // another Sheet: its script's version is not known yet
+    S.can = true; S.canGuess = true; S.who = ''; S.canInfo = null; ls.set('rs.can', null); ls.set('rs.who', ''); applyCan();   // nor whether it lets this person scan
     // Scans still waiting were made for the other Sheet and this one has never seen them. An add that was undone again
     // is dropped whole, so the pair cannot take out a line this Sheet already holds at that place.
     const gone = new Set();
@@ -1698,7 +1786,7 @@ function callSheet(body, ms) {
     const t = setTimeout(() => rej({ kind: 'timeout' }), ms);
     google.script.run
       .withSuccessHandler(text => { clearTimeout(t); res(String(text)); })
-      .withFailureHandler(err => { clearTimeout(t); const m = String((err && err.message) || err || ''); rej(/network|connection|http 0|failed to fetch|offline/i.test(m) ? { kind: 'net' } : /authori[sz]|sign in|log ?in|permission/i.test(m) ? { kind: 'auth' } : { kind: 'script', message: m }); })
+      .withFailureHandler(err => { clearTimeout(t); const m = String((err && err.message) || err || ''); rej(/network|connection|http 0|failed to fetch|offline/i.test(m) ? { kind: 'net' } : /authori[sz]|sign in|log ?in|permission/i.test(m) ? { kind: 'auth', message: m } : { kind: 'script', message: m }); })
       .scannerSync(JSON.stringify(body));
   });
   const ctl = new AbortController(), kill = setTimeout(() => ctl.abort(), ms);
@@ -1706,7 +1794,8 @@ function callSheet(body, ms) {
 }
 let syncT = null, syncAgain = false, wantLines = false, backoff = 0;
 // A zone's layouts only go to a script that keeps them (version 9). To an older one they would be thrown away, so they wait.
-const sendable = o => o.t !== 'zone' || sheetV() >= 9;
+// Nothing goes from someone the Sheet takes no changes from: what they made stays on the phone (see Setup).
+const sendable = o => S.can && (o.t !== 'zone' || sheetV() >= 9);
 function scheduleSync(ms) { clearTimeout(syncT); syncT = setTimeout(() => sync(), ms); }
 // The Find tab answers from the last reading of the Sheet. When that is over a minute old it is read again (not while a
 // call is out, and not after a failed one: those are retried on their own).
@@ -1729,7 +1818,7 @@ async function sync(opts) {
   render();
   let ok = false;
   try {
-    const text = await callSheet({ v: 1, ops: batch.map(o => wire(o, sentV)), lines: askLines }, askLines ? 120000 : 45000); let data = null;
+    const text = await callSheet({ v: 1, pv: PAGE_FOR, ops: batch.map(o => wire(o, sentV)), lines: askLines }, askLines ? 120000 : 45000); let data = null;
     try { data = JSON.parse(text); } catch { }
     if (!data || typeof data !== 'object') throw { kind: /<html|<!doctype/i.test(text) ? 'html' : 'bad' };
     if (!data.ok) throw /lock timeout/i.test(String(data.error || '')) ? { kind: 'timeout' } : { kind: 'script', message: String(data.error || '') };   // busy with another phone: not a fault, it tries again
@@ -1737,12 +1826,16 @@ async function sync(opts) {
     // If the script that answered is older than the one the call was written for, it threw away the scans whose
     // location it does not know: keep those, to go again in a form it takes.
     const lost = o => { if (o.t === 'zone') return ver < 9; if (o.t !== 'item') return false; const x = splitLoc(wireCode(splitLoc(o.loc) || {}, sentV) || ''); return !!x && wireCode(x, ver) !== x.code; };
-    dropOps(batch.filter(o => !lost(o)));
+    // A script of version 12 says whether it takes changes from this person. When it does not, it used nothing that
+    // was sent, so what was sent is kept. An older script takes them from anyone.
+    const canNow = ver >= 12 ? data.can === true : true;
+    if (canNow) dropOps(batch.filter(o => !lost(o)));
     S.snap = { stock: Array.isArray(data.stock) ? data.stock : [], types: data.types && typeof data.types === 'object' ? data.types : [], at: Date.now() };
     ls.set('rs.snap', S.snap);
     S.oldScript = !Array.isArray(data.mains);
     S.ver = ver; S.verSeen = ver; ls.set('rs.ver', ver);
     if (ver > PAGE_FOR && !S.staleTold) { S.staleTold = true; toast('The Sheet has been updated. Close this page and open it again.'); }
+    setCan(canNow, data);
     if (data.zoneProblem) { if (S.layZone && batch.some(o => o.t === 'zone' && o.loc === S.layZone)) S.layProblem = String(data.zoneProblem).slice(0, 200); toast('A layout was not saved. The Sheet said: ' + String(data.zoneProblem).slice(0, 120)); }
     { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { mainsNew = a.length !== S.mains.length || a.some((m, i) => m !== S.mains[i]); S.mains = a; ls.set('rs.mains', a); if (!S.mainPicked && !a.includes(S.main)) S.main = a[0]; } }
     if (Array.isArray(data.codes)) { setCodes(data.codes); ls.set('rs.codes', data.codes.slice(0, 60)); }
@@ -1769,14 +1862,21 @@ async function sync(opts) {
     backoff = Math.min(backoff ? backoff * 2 : 4000, S.ver == null ? 8000 : S.pending.length ? 60000 : 300000);   // short gaps until the Sheet has answered once
   } finally {
     S.syncing = false; S.linesBusy = false; derive(); render();
-    if (ok) { if (S.pending.some(sendable) || syncAgain || wantLines) scheduleSync(150); }
+    if (ok) { if (S.pending.some(sendable) || syncAgain || wantLines) scheduleSync(150); else if (!S.can && S.pending.length) scheduleSync(60000); }
     else scheduleSync(backoff);
     syncAgain = false;
   }
 }
 
 /* ---------- start ---------- */
-derive(); render();
+derive(); applyCan();
+if (BOOT) {
+  const held = S.pending.length ? heldAll() : 0, pw = String(ls.get('rs.pwho', '') || ''), others = !!pw && !!S.who && pw !== S.who;
+  if (!BOOT.can && held) toast('Scanning in is switched off for you. ' + plural(held, 'change') + ' on this phone ' + (held === 1 ? 'was' : 'were') + ' NOT saved. See the Setup tab.');
+  else if (!BOOT.can && (canWas === true || (canWas == null && S.verSeen > 0))) toast('Scanning in and removing are switched off for you. You can still look things up here.');
+  else if (BOOT.can && held && others) toast(plural(held, 'change') + ' made on this phone while someone else was signed in ' + (held === 1 ? 'is' : 'are') + ' being saved.');
+  else if (BOOT.can && canWas === false) toast('You can now scan in and remove.' + (held ? ' ' + plural(held, 'change') + ' kept on this phone ' + (held === 1 ? 'is' : 'are') + ' being saved.' : ''));
+}
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitKeys, () => { });
 if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refitKeys);   // fonts that arrive late
 window.addEventListener('resize', refitKeys);
@@ -1800,7 +1900,7 @@ if (!IN_GOOGLE) window.addEventListener('hashchange', takeHandover);
   if (linked()) sync({ lines: !S.lines.size || !S.linesMeta || S.linesMeta.fmt !== 2 || Date.now() - (S.linesMeta.at || 0) > 86400000 });
 })();
 if (!IN_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
-if (window.__RS_TEST__) window.__rs = { S, onScan, parseScan, sync, setMain, IN_GOOGLE, derive, render };
+if (window.__RS_TEST__) window.__rs = { S, onScan, parseScan, sync, setMain, IN_GOOGLE, derive, render, pushOps };
 })();
 </script>
 </body>
