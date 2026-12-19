@@ -221,6 +221,7 @@ a.btn{text-decoration:none;display:inline-block}
 .plate .keys button:active{background:#3B4652}
 .plate .keys button[aria-pressed="true"]{background:#fff;color:var(--plate-ink);border-color:var(--plate-ink);box-shadow:inset 0 0 0 2px var(--plate-ink)}
 .errbar{display:block;width:100%;border:0;text-align:left;background:var(--bad-bg);color:var(--bad);font:600 14px/1.3 var(--body);padding:8px 16px}
+.errbar.look{background:var(--plate);color:var(--plate-ink);border-bottom:2px solid var(--plate-shade)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom, 0px));z-index:35;background:var(--ink);color:var(--bg);
   border-radius:20px;padding:10px 18px;font-weight:600;font-size:15px;width:max-content;max-width:calc(100% - 32px);text-align:center}
 </style>
@@ -233,6 +234,7 @@ a.btn{text-decoration:none;display:inline-block}
     <button class="chip" id="saveChip" data-s="wait" data-act="tab" data-tab="setup" aria-label="Saving status"><i></i><span id="saveChipText">Not connected</span></button>
   </header>
   <button class="errbar" id="errBar" data-act="tab" data-tab="setup" hidden></button>
+  <button class="errbar look" id="lookBar" data-act="look-off" hidden>You are seeing what a colleague who cannot scan in sees. Tap here to go back to scanning.</button>
 
   <main id="main">
     <section class="view gut" id="view-scan" aria-label="Scan">
@@ -300,6 +302,7 @@ a.btn{text-decoration:none;display:inline-block}
         <p class="sub" id="verText" hidden></p>
         <p class="sub" id="whoText" hidden></p>
         <div id="heldBox" hidden style="display:grid;gap:8px"><p class="sub" id="heldText"></p><div class="btnrow"><button class="btn ghost" id="heldBtn" data-act="drop-held">Discard them</button></div></div>
+        <div id="lookBox" hidden style="display:grid;gap:8px"><p class="sub" id="lookText"></p><div class="btnrow"><button class="btn ghost" id="lookBtn" data-act="look-on">See it as a colleague</button></div></div>
         <div class="btnrow">
           <button class="btn" id="syncBtn" data-act="sync-now">Sync now</button>
           <a class="btn ghost" id="sheetLink" target="_blank" rel="noopener" hidden>Open the Sheet</a>
@@ -409,7 +412,7 @@ const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf', PAL: 'Pallet', CAG: 'Cag
 // locations existed belong to it.
 const DEFAULT_MAIN = 'Ambient Warehouse';
 // The version of the Sheet's script this page was written for.
-const PAGE_FOR = 12;
+const PAGE_FOR = 13;
 const cleanMain = v => String(v ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, 40);
 const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2, PAL: 3, CAG: 4, STK: 5, SHP: 6, FPU: 7, PRO: 8, PLN: 9 };
 
@@ -457,6 +460,11 @@ const BOOT = (() => { const b = window.__RS_BOOT__; return b && typeof b === 'ob
   S.can = known ? c : !(IN_GOOGLE || S.cfg) || S.verSeen > 0 || S.snap.at > 0 || Array.isArray(ls.get('rs.mains', null)) || (Array.isArray(p) && p.length > 0); S.canGuess = !known; }
 S.who = String((BOOT ? BOOT.who : ls.get('rs.who', '')) || '').slice(0, 120); S.canInfo = null; S.blind = !!(BOOT && BOOT.blind === true);
 const canWas = ls.get('rs.can', null);   // what this phone was last told, before the script's word replaces it
+// See it as a colleague: someone who may scan looks at the page as someone who may not. While it is on, S.can is
+// false, every call says so to the Sheet's script (which then takes nothing from this phone), and what the phone
+// remembers about this person is left alone. It lives only here, so closing the page ends it.
+// (Undo is set aside while it is on and put back after: lookUndo.)
+S.look = false; S.lookUndo = null;
 if (BOOT) { ls.set('rs.can', BOOT.can); ls.set('rs.who', S.who); }
 // A bay label can carry its main location's code (LOC-LKUP-B6), so one scan sets both. The codes come from the Sheet.
 const cleanCode = v => { const c = String(v ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 16); return c.length >= 2 ? c : ''; };
@@ -794,7 +802,7 @@ function setCan(v, d) {
   const was = S.can, guess = S.canGuess;
   S.can = v; S.canGuess = false; ls.set('rs.can', v);
   S.who = d && typeof d.who === 'string' ? d.who.slice(0, 120) : ''; ls.set('rs.who', S.who);
-  S.canInfo = v && d && 'owner' in d ? { owner: d.owner === true, everyone: d.everyone === true, others: +d.others || 0, unread: +d.unread || 0 } : null;
+  S.canInfo = v && d && 'owner' in d ? { owner: d.owner === true, everyone: d.everyone === true, others: +d.others || 0, unread: +d.unread || 0, setby: typeof d.setby === 'string' ? d.setby.slice(0, 120) : '' } : null;
   S.blind = !!(d && d.blind === true);
   if (v === was) return;
   sureEnd(false);
@@ -1520,7 +1528,7 @@ function renderFind() {
     for (const k of S.stock.keys()) { const s = splitLoc(k); if (s && s.base === loc.base) used.add(s.main); }
     // Typed words are a bay only when they carry a main location's code, came from a key or a label, already hold
     // stock, or (with a main location picked on the Scan tab) match no product.
-    const here = S.mainPicked && S.mains.includes(S.main);
+    const here = S.can && S.mainPicked && S.mains.includes(S.main);
     if (!loc.code && !S.qMain && !used.size && (named || !here || (found = findProducts(q)).length)) loc = null;
   }
   if (loc) {
@@ -1582,13 +1590,19 @@ function renderSetup() {
   let who = '';
   if (S.ver != null && S.ver >= 12 && linked()) {
     const as = S.who ? 'Signed in as ' + S.who + '. ' : '', ci = S.canInfo;
-    if (S.blind && !S.can) who = as + 'The Sheet\'s script has not been allowed to see who set it up, so nobody can scan in. Whoever set up the scanner: open Apps Script, choose scannerSync beside Run, press Run and allow everything Google asks for. Find still works meanwhile.';
+    if (S.blind && !S.can) who = as + 'The Sheet\'s script has not been allowed to see who set it up, so only people in the Who can scan tab of the Sheet can scan in. Whoever set up the scanner: open Apps Script, choose scannerSync beside Run, press Run and allow everything Google asks for. Find still works meanwhile.';
     else if (S.can && ci && ci.owner) who = as + 'You can scan in and remove. ' + (ci.everyone ? 'So can everyone who opens the scanner, because the Who can scan tab of the Sheet says Everyone.' : ci.others ? 'So can the ' + plural(ci.others, 'other person', 'other people') + ' listed in the Who can scan tab of the Sheet. Everyone else gets Find only.' : 'Everyone else who opens the scanner gets Find only. To let someone else scan, type their work email in the Who can scan tab of the Sheet.') + (ci.unread && !ci.everyone ? ' ' + (ci.unread === 1 ? '1 row in that tab is not an email address, so it lets' : ci.unread + ' rows in that tab are not email addresses, so they let') + ' nobody in.' : '');
+    else if (S.can && ci && S.ver >= 13 && !ci.everyone) who = as + 'You can scan in and remove, because this email is in the Who can scan tab of the Sheet. ' + (ci.setby ? 'The scanner was set up under ' + ci.setby + ', and that account can always scan.' : 'The Sheet\'s script could not see which account set the scanner up, so nobody is let in without being in that tab. If that is not what you want, whoever set it up: open Apps Script, choose scannerSync beside Run, press Run and allow everything Google asks for.');
     else if (S.can) who = as + 'You can scan in and remove.';
     else if (S.who) who = as + 'You can look things up on the Find tab. Scanning in and removing are switched off for you. If you should be able to, ask whoever looks after the Sheet to add this email to its Who can scan tab.';
     else who = 'The Sheet cannot tell who you are' + (IN_GOOGLE ? ', because Google gave it no email address for you' : ' from this page') + '. You can look things up on the Find tab, but scanning in and removing are switched off.' + (IN_GOOGLE ? ' Open the scanner signed in to your work Google account only. If this is your work account, tell whoever set up the scanner.' : ' To scan, open the scanner from the Sheet\'s own web app link. This page can only scan if the Who can scan tab of the Sheet says Everyone.');
   }
   $('whoText').hidden = !who; $('whoText').textContent = who;
+  { const on = S.look, offer = !on && S.can && !S.canGuess && linked() && S.ver != null && S.ver >= 13, lb = $('lookBtn'), all = !!(S.canInfo && S.canInfo.everyone);
+    $('lookBox').hidden = !(on || offer);
+    $('lookText').textContent = on ? (all ? 'You are seeing what people would get if the Who can scan tab of the Sheet listed names and theirs was not one of them. At present it says Everyone, so everyone who opens the scanner can scan in.' : 'You are seeing the scanner as a colleague who cannot scan in sees it: everything on this page, and on Find, is what they get.') + ' The Sheet takes no changes from this phone while this is on.'
+      : offer ? (all ? 'At present everyone who opens the scanner can scan in, because the Who can scan tab of the Sheet says Everyone. To see what people would get if it listed names instead, tap below.' : 'To see what people who cannot scan in get, tap below.') + ' It lasts until you tap Back to scanning or close the page, and changes nothing in the Sheet.' : '';
+    lb.textContent = on ? 'Back to scanning' : 'See it as a colleague'; lb.dataset.act = on ? 'look-off' : 'look-on'; lb.className = on ? 'btn' : 'btn ghost'; }
   const held = heldN(); $('heldBox').hidden = !held;
   if (held) {
     const pw = String(ls.get('rs.pwho', '') || ''), other = !!pw && !!S.who && pw !== S.who;   // made under another sign-in on this phone
@@ -1614,6 +1628,7 @@ function renderChip() {
   else if (!S.snap.at) { s = 'busy'; t = 'Connecting'; }
   { const h = heldN(); if (h && s === 'ok') { s = 'wait'; t = h + ' not saved'; } }   // kept on this phone, and not going anywhere
   c.dataset.s = s; $('saveChipText').textContent = t;
+  $('lookBar').hidden = !S.look;
   const eb = $('errBar'), told = linked() && S.syncErr && S.syncErr.kind === 'script' && S.tab !== 'setup';
   eb.hidden = !told;
   if (told) eb.textContent = S.can ? 'Not saving: the Sheet reports a problem. Scans are kept on this phone. Tap here to see why.' : 'The Sheet reports a problem, so this may be out of date. Tap here to see why.';
@@ -1637,7 +1652,7 @@ function setTab(tab) {
 // pick Shipper as well). So when a tap has changed what lies under it, another key at that spot is ignored for a moment.
 const keyOf = el => { const b = el && el.closest ? el.closest('[data-act]') : null; return b ? Object.entries(b.dataset).join('|') + '|' + b.textContent : ''; };
 let tapWas = null, undoAt = 0, mainDrawnAt = 0, heldSure = 0;
-const LOOK_ACTS = ['tab', 'qset', 'toprods', 'qclear', 'openloc', 'snd', 'sync-now', 'lines-update', 'connect', 'drop-held'];
+const LOOK_ACTS = ['tab', 'qset', 'toprods', 'qclear', 'openloc', 'snd', 'sync-now', 'lines-update', 'connect', 'drop-held', 'look-off'];
 document.addEventListener('click', e => {
   unlockAudio();
   const b = e.target.closest('[data-act]');
@@ -1690,6 +1705,12 @@ document.addEventListener('click', e => {
   else if (a === 'sync-now') sync();
   else if (a === 'lines-update') { S.linesBusy = true; sync({ lines: true }); }
   else if (a === 'connect') connectFromBox();
+  else if (a === 'look-on' && S.can && !S.canGuess && !S.look && S.ver >= 13) {
+    // nothing may be waiting: what is waiting would be held back, and would look like changes that were refused
+    if (S.pending.length || S.syncErr) toast(S.pending.length ? 'Wait until the top of the page says Saved, then tap again.' : S.syncErr.kind === 'net' || S.syncErr.kind === 'timeout' ? 'The Sheet is not answering just now. Try again once it is.' : 'The Sheet has to be read first. See the first line of this panel, and tap again once it says Everything is saved.');
+    else { S.look = true; S.can = false; S.lookUndo = S.undo; applyCan(); toast('This is what a colleague who cannot scan in sees. Tap the yellow bar to go back.'); sync(); }
+  }
+  else if (a === 'look-off' && S.look) { S.look = false; S.can = true; S.undo = S.lookUndo || []; S.lookUndo = null; applyCan(); toast('Back to scanning.'); sync(); }
   else if (a === 'drop-held' && !S.can) {
     if (tapAt < heldSure) { heldSure = 0; S.pending = []; savePending(); S.undo = []; derive(); render(); toast('Discarded.'); }
     else { heldSure = tapAt + 4000; renderSetup(); setTimeout(() => { if (S.tab === 'setup') renderSetup(); }, 4100); }
@@ -1736,7 +1757,7 @@ function setCfg(url) {
     S.sheetInfo = null; ls.set('rs.sheet', null);
     setLines([], null); idb.set('lines', null);
     S.ver = null; S.verSeen = 0; ls.set('rs.ver', 0);   // another Sheet: its script's version is not known yet
-    S.can = true; S.canGuess = true; S.who = ''; S.canInfo = null; ls.set('rs.can', null); ls.set('rs.who', ''); applyCan();   // nor whether it lets this person scan
+    S.look = false; S.lookUndo = null; S.can = true; S.canGuess = true; S.who = ''; S.canInfo = null; ls.set('rs.can', null); ls.set('rs.who', ''); applyCan();   // nor whether it lets this person scan
     // Scans still waiting were made for the other Sheet and this one has never seen them. An add that was undone again
     // is dropped whole, so the pair cannot take out a line this Sheet already holds at that place.
     const gone = new Set();
@@ -1813,12 +1834,12 @@ async function sync(opts) {
   // The first call after the page loads carries no scans and does not ask for the product list: it only learns,
   // quickly, which version of the script is in the Sheet. The scans waiting on this phone and the list follow
   // straight after, in a form that version can take.
-  const sentV = sheetV(), batch = S.ver == null ? [] : S.pending.filter(sendable).slice(0, 500), askLines = S.ver != null && wantLines;
+  const sentV = sheetV(), batch = S.ver == null ? [] : S.pending.filter(sendable).slice(0, 500), askLines = S.ver != null && wantLines, lookSent = S.look;
   if (askLines) S.linesBusy = true;
   render();
   let ok = false;
   try {
-    const text = await callSheet({ v: 1, pv: PAGE_FOR, ops: batch.map(o => wire(o, sentV)), lines: askLines }, askLines ? 120000 : 45000); let data = null;
+    const text = await callSheet({ v: 1, pv: PAGE_FOR, look: lookSent || undefined, ops: batch.map(o => wire(o, sentV)), lines: askLines }, askLines ? 120000 : 45000); let data = null;
     try { data = JSON.parse(text); } catch { }
     if (!data || typeof data !== 'object') throw { kind: /<html|<!doctype/i.test(text) ? 'html' : 'bad' };
     if (!data.ok) throw /lock timeout/i.test(String(data.error || '')) ? { kind: 'timeout' } : { kind: 'script', message: String(data.error || '') };   // busy with another phone: not a fault, it tries again
@@ -1835,7 +1856,13 @@ async function sync(opts) {
     S.oldScript = !Array.isArray(data.mains);
     S.ver = ver; S.verSeen = ver; ls.set('rs.ver', ver);
     if (ver > PAGE_FOR && !S.staleTold) { S.staleTold = true; toast('The Sheet has been updated. Close this page and open it again.'); }
-    setCan(canNow, data);
+    // Seeing it as a colleague: the script says can is false because it was asked to (look). That is not news about
+    // this person, so nothing the phone remembers changes. An answer to a call made the other way round is not used
+    // for this either, and the Sheet is asked again. If the script does not say look (this person has since lost the
+    // right, or the script is an older one), looking on is over and its answer stands.
+    if (lookSent !== S.look) syncAgain = true;
+    else if (lookSent && data.look === true && ver >= 13) { S.blind = data.blind === true; }
+    else { if (lookSent) { S.look = false; if (canNow) S.undo = S.lookUndo || []; S.lookUndo = null; if (!canNow) toast('Scanning in and removing have since been switched off for you.'); } setCan(canNow, data); }
     if (data.zoneProblem) { if (S.layZone && batch.some(o => o.t === 'zone' && o.loc === S.layZone)) S.layProblem = String(data.zoneProblem).slice(0, 200); toast('A layout was not saved. The Sheet said: ' + String(data.zoneProblem).slice(0, 120)); }
     { const a = Array.isArray(data.mains) ? data.mains.map(cleanMain).filter(Boolean).slice(0, 60) : []; if (a.length) { mainsNew = a.length !== S.mains.length || a.some((m, i) => m !== S.mains[i]); S.mains = a; ls.set('rs.mains', a); if (!S.mainPicked && !a.includes(S.main)) S.main = a[0]; } }
     if (Array.isArray(data.codes)) { setCodes(data.codes); ls.set('rs.codes', data.codes.slice(0, 60)); }
