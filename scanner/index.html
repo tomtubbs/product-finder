@@ -151,6 +151,7 @@ a.btn{text-decoration:none;display:inline-block}
 .locchip{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:inline-flex;align-items:baseline;gap:8px}
 .locchip b{font-family:var(--display);font-weight:700;font-size:22px;line-height:1}
 .locchip span{font-size:13px;color:var(--muted);font-weight:600}
+.locchip.promo{border:3px solid var(--plate);padding:6px 8px;box-shadow:0 0 0 1px var(--plate-shade)}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:grid;gap:8px}
 .card-head{display:flex;gap:12px;align-items:baseline;min-width:0}
 .card-line{font-family:var(--display);font-weight:700;font-size:30px;line-height:1}
@@ -412,7 +413,7 @@ const LEVELS = { BOT: 'Bottom shelf', TOP: 'Top shelf', PAL: 'Pallet', CAG: 'Cag
 // locations existed belong to it.
 const DEFAULT_MAIN = 'Ambient Warehouse';
 // The version of the Sheet's script this page was written for.
-const PAGE_FOR = 13;
+const PAGE_FOR = 14;
 const cleanMain = v => String(v ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, 40);
 const LEVEL_ORDER = { '': 0, BOT: 1, TOP: 2, PAL: 3, CAG: 4, STK: 5, SHP: 6, FPU: 7, PRO: 8, PLN: 9 };
 
@@ -1366,7 +1367,7 @@ function locationHTML(baseKey) {
 // Ready-made searches of the shop floor, for people who only ever look things up.
 function shopChips() {
   if (!S.mains.some(isShop)) return '';
-  return '<div class="aisle"><h3>Search the shop floor</h3><div class="locgrid">' + SHOP_ZONES.map(z => z[1]).concat(shopLevelsOk() ? shopKinds().map(k => LEVELS[k]) : []).map(w => '<button class="locchip" data-act="qset" data-q="' + esc(w) + '"><b>' + esc(w) + '</b></button>').join('') + '</div></div>';
+  return '<div class="aisle"><h3>Search the shop floor</h3><div class="locgrid">' + (kinds => (kinds.includes('PRO') ? [LEVELS.PRO] : []).concat(SHOP_ZONES.map(z => z[1]), kinds.filter(k => k !== 'PRO').map(k => LEVELS[k])))(shopLevelsOk() ? shopKinds() : []).map(w => '<button class="locchip' + (w === LEVELS.PRO ? ' promo' : '') + '" data-act="qset" data-q="' + esc(w) + '"><b>' + esc(w) + '</b></button>').join('') + '</div></div>';
 }
 // And for layouts: every layout that a zone lists.
 function layoutChips() { return S.layouts.size ? '<div class="aisle"><h3>Search by layout</h3><div class="locgrid"><button class="locchip" data-act="qset" data-q="Layouts"><b>All layouts</b><span>' + S.layouts.size + '</span></button></div></div>' : ''; }
@@ -1450,7 +1451,7 @@ function levelCardHTML(key) {
 }
 // The answer to a shop floor search. Places with stock are listed; a place named outright (aisle 7, deli) is shown
 // even when it is empty; and every name in the Sheet's Promo Names tab is listed whether or not anything is logged there.
-function shopFindHTML(f) {
+function shopFindHTML(f, above) {
   const mains = S.mains.filter(isShop), zones = SHOP_ZONES.map(z => z[0]).filter(z => !f.zone || z === f.zone);
   const fits = s => {
     const p = shopParts(s.base);
@@ -1461,17 +1462,18 @@ function shopFindHTML(f) {
   const keys = []; for (const k of S.stock.keys()) { const s = splitLoc(k); if (s && isShop(s.main) && fits(s)) keys.push(s.key); }
   keys.sort(cmpLoc);
   const where = [f.zone ? zoneName(f.zone).toLowerCase() + ' of store' : '', !f.place ? '' : f.num ? shopNumName(f.place, f.num).toLowerCase() : f.place === 'A' ? 'aisles' : f.place === 'E' ? 'aisle ends' : shopPlace(f.place)[1]].filter(Boolean).join(', ');
-  const cap = (list, what) => list.length > 60 ? '<div class="sub">Showing the first 60 ' + what + '. Add a part of the store or an aisle to narrow it down.</div>' : '';
+  const cap = (list, what) => list.length > 60 ? '<div class="sub">Showing the first 60 ' + what + '. ' + (f.zone ? 'Add an aisle, or “aisles” or “ends”,' : 'Add a part of the store or an aisle') + ' to narrow it down.</div>' : '';
   if (!f.kind) {
     const exact = f.place && (f.num || !shopPlace(f.place)[2]);
     const bases = exact ? [].concat(...mains.map(m => zones.map(z => locKey(z + f.place + f.num, '', m)))) : Array.from(new Set(keys.map(k => splitLoc(k).baseKey)));
-    const also = f.also ? shopFindHTML({ zone: f.also, place: '', num: 0, kind: '', promo: '', also: '' }) : '';
+    const also = f.also ? shopFindHTML({ zone: f.also, place: '', num: 0, kind: '', promo: '', also: '' }, new Set(bases)) : '';
     if (!bases.length) return '<div class="empty">Nothing is logged ' + (where ? 'at ' + esc(where) : 'on the shop floor') + ' yet.</div>';
     const sum = '<div class="summary">' + esc(where ? where[0].toUpperCase() + where.slice(1) : 'Shop floor') + ': ' + plural(bases.length, 'place') + ' with stock logged.';
-    if (exact || bases.length <= 6) return (exact ? '' : sum + '</div>') + bases.map(locationHTML).join('') + also;
-    // Many places: a key for each one, as on the list of every location, so products matching the same word are not pushed far down the page.
-    const n = new Map(); for (const k of keys) { const b = splitLoc(k).baseKey; n.set(b, (n.get(b) || 0) + S.stock.get(k).size); }
-    return sum + ' Tap one to see what is in it.</div><div class="aisle"><div class="locgrid">' + bases.map(b => { const s = splitLoc(b); return '<button class="locchip" data-act="openloc" data-key="' + esc(b) + '"><b>' + esc(baseLabel(s.base, s.main)) + '</b><span>' + (n.get(b) || 0) + '</span></button>'; }).join('') + '</div></div>';
+    // Each place is shown in full, with what is in it, however many there are (the first 60). Products whose description
+    // has the same word follow, and a key at the top goes straight to them (renderFind).
+    // A place already shown above (the area Front of Store, when "front of store" also lists the front) is not drawn twice.
+    const rest = above ? bases.filter(b => !above.has(b)) : bases, up = bases.length - rest.length, one = up === 1 ? splitLoc(bases.find(b => above.has(b))) : null;
+    return (exact ? '' : sum + (up ? ' ' + (one ? esc(baseLabel(one.base, one.main)) + ' is' : up + ' of them are') + ' shown above.' : '') + '</div>') + rest.slice(0, 60).map(locationHTML).join('') + (exact ? '' : cap(rest, 'places')) + also;
   }
   const word = LEVELS[f.kind], words = f.kind === 'FPU' ? 'FPUs' : word + 's';
   if (f.kind !== 'PRO') {
